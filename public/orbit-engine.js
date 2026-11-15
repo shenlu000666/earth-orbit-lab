@@ -266,6 +266,11 @@ export function classifyOrbit({ perigeeAltKm, apogeeAltKm, e, inclinationDeg, no
   return "HEO / Super-GEO · 高地球轨道";
 }
 
+function numOr(val, fallback) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /**
  * Full orbital calculation from input parameters.
  * Supports either { mode: 'altitudes', perigeeAltKm, apogeeAltKm } or { mode: 'kepler', semiMajorAxisKm, eccentricity }.
@@ -278,8 +283,8 @@ export function calculateOrbit(rawInput = {}) {
   let e;
 
   if (mode === "kepler") {
-    aKm = Math.max(EARTH.R_EQ + 100, Number(rawInput.semiMajorAxisKm) || 6791.137);
-    e = clamp(Number(rawInput.eccentricity) || 0, 0, 0.95);
+    aKm = Math.max(EARTH.R_EQ + 100, numOr(rawInput.semiMajorAxisKm, 6791.137));
+    e = clamp(numOr(rawInput.eccentricity, 0), 0, 0.95);
     rPerigeeKm = aKm * (1 - e);
     rApogeeKm = aKm * (1 + e);
     if (rPerigeeKm < EARTH.R_EQ + 80) {
@@ -288,8 +293,8 @@ export function calculateOrbit(rawInput = {}) {
       rApogeeKm = aKm * (1 + e);
     }
   } else {
-    const h1 = Math.max(80, Number(rawInput.perigeeAltKm) ?? 408);
-    const h2 = Math.max(80, Number(rawInput.apogeeAltKm) ?? 418);
+    const h1 = Math.max(80, numOr(rawInput.perigeeAltKm, 408));
+    const h2 = Math.max(80, numOr(rawInput.apogeeAltKm, 418));
     const hp = Math.min(h1, h2);
     const ha = Math.max(h1, h2);
     rPerigeeKm = EARTH.R_EQ + hp;
@@ -303,11 +308,11 @@ export function calculateOrbit(rawInput = {}) {
   const semiMinorAxisKm = aKm * Math.sqrt(1 - e * e);
   const semiLatusRectumKm = aKm * (1 - e * e);
 
-  const inclinationDeg = clamp(Number(rawInput.inclinationDeg) ?? 51.64, 0, 180);
-  const raanDeg = normalizeDeg(Number(rawInput.raanDeg) ?? 45);
-  const argPerigeeDeg = normalizeDeg(Number(rawInput.argPerigeeDeg) ?? 30);
-  const trueAnomalyDeg = normalizeDeg(Number(rawInput.trueAnomalyDeg) ?? 25);
-  const targetAltKm = clamp(Number(rawInput.targetAltKm) ?? 35786, 100, 400000);
+  const inclinationDeg = clamp(numOr(rawInput.inclinationDeg, 51.64), 0, 180);
+  const raanDeg = normalizeDeg(numOr(rawInput.raanDeg, 45));
+  const argPerigeeDeg = normalizeDeg(numOr(rawInput.argPerigeeDeg, 30));
+  const trueAnomalyDeg = normalizeDeg(numOr(rawInput.trueAnomalyDeg, 25));
+  const targetAltKm = clamp(numOr(rawInput.targetAltKm, 35786), 100, 400000);
 
   const incRad = inclinationDeg * DEG2RAD;
   const raanRad = raanDeg * DEG2RAD;
