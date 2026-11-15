@@ -1,6 +1,6 @@
 {
   "name": "earth-orbit-lab",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Earth Satellite Orbit Calculator & 3D/2D Trajectory Visualizer on Cloudflare",
@@ -14,6 +14,9 @@
     "wrangler": "^4.45.0"
   },
   "dependencies": {
-    "satellite.js": "^7.2.0"
+    "satellite.js": "^7.2.0",
+    "three": "^0.187.0",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
   }
 }

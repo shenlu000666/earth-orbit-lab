@@ -814,6 +814,12 @@ export function calculateOrbit(rawInput = {}) {
   const argPerigeeDeg = normalizeDeg(numOr(rawInput.argPerigeeDeg, 30));
   const trueAnomalyDeg = normalizeDeg(numOr(rawInput.trueAnomalyDeg, 25));
   const targetAltKm = clamp(numOr(rawInput.targetAltKm, 35786), 100, 400000);
+  const targetInclinationDeg = clamp(
+    numOr(rawInput.targetInclinationDeg, inclinationDeg),
+    0,
+    180
+  );
+  const ispSec = clamp(numOr(rawInput.ispSec, 315), 50, 5000);
 
   const incRad = inclinationDeg * DEG2RAD;
   const raanRad = raanDeg * DEG2RAD;
@@ -877,16 +883,45 @@ export function calculateOrbit(rawInput = {}) {
   const eclipseFractionApprox =
     Math.asin(clamp(EARTH.R_EQ / aKm, 0, 1)) / Math.PI;
 
-  // Hohmann transfer from perigee circularized / mean circular radius aKm to target circular orbit
+  // Coplanar & Combined Plane-Change Hohmann Transfer + Tsiolkovsky Propellant Budget
+  const G0_MS2 = 9.80665;
   const rInitialTransferKm = rPerigeeKm;
   const rTargetKm = EARTH.R_EQ + targetAltKm;
   const aTransferKm = 0.5 * (rInitialTransferKm + rTargetKm);
+  const eTransfer = Math.abs(rTargetKm - rInitialTransferKm) / (rTargetKm + rInitialTransferKm);
   const vInitAtPerigee = vPerigeeKmS;
   const vTransfer1 = Math.sqrt(EARTH.MU * (2 / rInitialTransferKm - 1 / aTransferKm));
   const vTransfer2 = Math.sqrt(EARTH.MU * (2 / rTargetKm - 1 / aTransferKm));
   const vTargetCirc = Math.sqrt(EARTH.MU / rTargetKm);
-  const dv1KmS = Math.abs(vTransfer1 - vInitAtPerigee);
-  const dv2KmS = Math.abs(vTargetCirc - vTransfer2);
+
+  const dv1CoplanarKmS = Math.abs(vTransfer1 - vInitAtPerigee);
+  const dv2CoplanarKmS = Math.abs(vTargetCirc - vTransfer2);
+  const dvCoplanarKmS = dv1CoplanarKmS + dv2CoplanarKmS;
+
+  const planeChangeDeg = Math.abs(targetInclinationDeg - inclinationDeg);
+  const deltaIncRad = planeChangeDeg * DEG2RAD;
+
+  let dv1KmS;
+  let dv2KmS;
+  if (rTargetKm >= rInitialTransferKm) {
+    // Ascending transfer: execute plane change at outer apogee where velocity is minimum
+    dv1KmS = dv1CoplanarKmS;
+    dv2KmS = Math.sqrt(
+      Math.max(0, vTransfer2 * vTransfer2 + vTargetCirc * vTargetCirc - 2 * vTransfer2 * vTargetCirc * Math.cos(deltaIncRad))
+    );
+  } else {
+    // Descending transfer: execute plane change at higher initial radius
+    dv1KmS = Math.sqrt(
+      Math.max(
+        0,
+        vInitAtPerigee * vInitAtPerigee + vTransfer1 * vTransfer1 - 2 * vInitAtPerigee * vTransfer1 * Math.cos(deltaIncRad)
+      )
+    );
+    dv2KmS = dv2CoplanarKmS;
+  }
+  const dvTotalKmS = dv1KmS + dv2KmS;
+  const propellantMassFraction = 1 - Math.exp(-(dvTotalKmS * 1000) / (ispSec * G0_MS2));
+  const propellantKgPerTon = propellantMassFraction * 1000;
   const transferTimeSec = Math.PI * Math.sqrt(Math.pow(aTransferKm, 3) / EARTH.MU);
 
   const regime = classifyOrbit({
@@ -950,11 +985,21 @@ export function calculateOrbit(rawInput = {}) {
     },
     hohmann: {
       targetAltKm,
+      targetInclinationDeg,
+      planeChangeDeg,
+      ispSec,
       targetRadiusKm: rTargetKm,
       transferSemiMajorAxisKm: aTransferKm,
+      transferEccentricity: eTransfer,
+      transferArgPerigeeDeg:
+        rTargetKm >= rInitialTransferKm ? argPerigeeDeg : normalizeDeg(argPerigeeDeg + 180),
       dv1KmS,
       dv2KmS,
-      dvTotalKmS: dv1KmS + dv2KmS,
+      dvTotalKmS,
+      dvCoplanarKmS,
+      planeChangePenaltyKmS: Math.max(0, dvTotalKmS - dvCoplanarKmS),
+      propellantMassFraction,
+      propellantKgPerTon,
       transferTimeMin: transferTimeSec / 60,
       transferTimeHours: transferTimeSec / 3600
     }
@@ -1015,4 +1060,153 @@ export function sampleGroundTrack(orbitResult, numOrbits = 2.2, samplesPerOrbit 
   }
 
   return points;
+}
+
+export const WALKER_PRESETS = [
+  { id: "single", name: "单星运行模式（关闭星座叠加）", totalSats: 1, planes: 1, phasing: 0 },
+  { id: "walker-24-3-1", name: "Walker 24/3/1 · 北斗/Galileo MEO 构型", totalSats: 24, planes: 3, phasing: 1 },
+  { id: "walker-24-6-1", name: "Walker 24/6/1 · GPS 六轨道面构型", totalSats: 24, planes: 6, phasing: 1 },
+  { id: "walker-36-6-2", name: "Walker 36/6/2 · 低轨宽带互联网壳层", totalSats: 36, planes: 6, phasing: 2 },
+  { id: "walker-12-3-1", name: "Walker 12/3/1 · 全球敏捷遥感星座", totalSats: 12, planes: 3, phasing: 1 }
+];
+
+/**
+ * Generate instantaneous Walker Delta i: T/P/F constellation state and multi-fold station visibility
+ */
+export function generateWalkerConstellation(
+  orbitResult,
+  { totalSats = 24, planes = 3, phasing = 1 } = {},
+  gmstRad = 0,
+  station = null,
+  minElevationDeg = 10
+) {
+  if (totalSats <= 1) {
+    return { satellites: [], planeRings: [], visibleAtStationCount: 0 };
+  }
+  const T = Math.max(2, Math.round(totalSats));
+  const P = Math.max(1, Math.min(T, Math.round(planes)));
+  const satsPerPlane = Math.max(1, Math.floor(T / P));
+  const F = Math.round(phasing);
+
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const argPerigeeRad = argPerigeeDeg * DEG2RAD;
+  const satellites = [];
+  const planeRings = [];
+  let visibleAtStationCount = 0;
+
+  for (let p = 0; p < P; p++) {
+    const planeRaanDeg = normalizeDeg(raanDeg + (p * 360) / P);
+    const planeRaanRad = planeRaanDeg * DEG2RAD;
+    planeRings.push({ planeIndex: p, raanRad: planeRaanRad, incRad, argPerigeeRad, aKm, e });
+
+    for (let s = 0; s < satsPerPlane; s++) {
+      const Mdeg = normalizeDeg(meanAnomalyDeg + (s * 360) / satsPerPlane + (p * F * 360) / T);
+      const E = solveKepler(Mdeg * DEG2RAD, e);
+      const nuRad = trueFromEccentric(E, e);
+      const { rEci } = keplerianToECI({
+        aKm,
+        e,
+        incRad,
+        raanRad: planeRaanRad,
+        argPerigeeRad,
+        nuRad
+      });
+      const sub = eciToSubsatellitePoint(rEci, gmstRad);
+      let visible = false;
+      if (station) {
+        const look = computeTopocentricLookAngles(rEci, gmstRad, station, minElevationDeg);
+        visible = look.visible;
+        if (visible) visibleAtStationCount++;
+      }
+      satellites.push({
+        planeIndex: p,
+        satIndex: s,
+        rEciKm: rEci,
+        latDeg: sub.latDeg,
+        lonDeg: sub.lonDeg,
+        altKm: sub.altKm,
+        visible
+      });
+    }
+  }
+
+  return { satellites, planeRings, visibleAtStationCount };
+}
+
+/**
+ * Generate downloadable CSV ephemeris across `numOrbits` starting at `startUtcMs`
+ */
+export function generateEphemerisCSV(orbitResult, startUtcMs = Date.now(), numOrbits = 2.0, steps = 200) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const { periodSec, meanMotionRadPerSec } = orbitResult.kinematics;
+  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raan0 = raanDeg * DEG2RAD;
+  const argp0 = argPerigeeDeg * DEG2RAD;
+  const M0 = meanAnomalyDeg * DEG2RAD;
+  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const gmst0 = computeGMST(startUtcMs);
+  const totalSec = numOrbits * periodSec;
+
+  const lines = [
+    "step,utc_iso,elapsed_sec,x_eci_km,y_eci_km,z_eci_km,vx_eci_kms,vy_eci_kms,vz_eci_kms,lat_wgs84_deg,lon_deg,alt_wgs84_km,eclipse_state"
+  ];
+
+  for (let i = 0; i <= steps; i++) {
+    const dt = (i / steps) * totalSec;
+    const curMs = startUtcMs + dt * 1000;
+    const M = M0 + meanMotionRadPerSec * dt;
+    const E = solveKepler(M, e);
+    const nuRad = trueFromEccentric(E, e);
+    const { rEci, vEci } = keplerianToECI({
+      aKm,
+      e,
+      incRad,
+      raanRad: raan0 + raanDot * dt,
+      argPerigeeRad: argp0 + argpDot * dt,
+      nuRad
+    });
+    const gmst = gmst0 + EARTH.OMEGA_E * dt;
+    const sub = eciToSubsatellitePoint(rEci, gmst);
+    const sun = computeSunPositionECI(curMs, gmst);
+    const shadow = evaluateSolarEclipse(rEci, sun.rSunEciKm);
+
+    lines.push(
+      [
+        i,
+        new Date(curMs).toISOString(),
+        dt.toFixed(2),
+        rEci[0].toFixed(3),
+        rEci[1].toFixed(3),
+        rEci[2].toFixed(3),
+        vEci[0].toFixed(5),
+        vEci[1].toFixed(5),
+        vEci[2].toFixed(5),
+        sub.latDeg.toFixed(4),
+        sub.lonDeg.toFixed(4),
+        sub.altKm.toFixed(3),
+        shadow.state
+      ].join(",")
+    );
+  }
+
+  return lines.join("\n");
 }

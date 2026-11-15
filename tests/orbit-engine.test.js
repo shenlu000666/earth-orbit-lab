@@ -19,7 +19,9 @@ import {
   evaluateSolarEclipse,
   computeTopocentricLookAngles,
   predictGroundPasses,
-  sampleOrbitProfile
+  sampleOrbitProfile,
+  generateWalkerConstellation,
+  generateEphemerisCSV
 } from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
 import { propagateTLEToState } from "../public/tle-propagator.js";
@@ -138,4 +140,39 @@ test("SGP4 TLE propagator and shared Edge API /api/tle + /api/calculate", async 
 
   const pos = valueToLogSlider(35786, 100, 400000, 1000);
   assert.ok(Math.abs(logSliderToValue(pos, 100, 400000, 1000) - 35786) / 35786 < 0.01);
+});
+
+test("Combined plane-change Hohmann transfer, propellant mass fraction, Walker constellation & CSV export", () => {
+  // GTO (250 x 35786 km, i=27 deg) circularizing into equatorial GEO (35786 km, i=0 deg)
+  // At GEO apogee, v_t2 ≈ 1.602 km/s, v_GEO ≈ 3.075 km/s, Δi = 27 deg => combined Δv2 ≈ 1.83 km/s
+  const gtoToGeo = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 250,
+    apogeeAltKm: 35786,
+    inclinationDeg: 27.0,
+    targetAltKm: 35786,
+    targetInclinationDeg: 0.0,
+    ispSec: 315
+  });
+  assert.ok(Math.abs(gtoToGeo.hohmann.dv1KmS) < 1e-6, "Already at GTO apogee=35786, dv1 at perigee should be 0");
+  assert.ok(gtoToGeo.hohmann.dv2KmS > 1.78 && gtoToGeo.hohmann.dv2KmS < 1.88);
+  assert.ok(gtoToGeo.hohmann.planeChangePenaltyKmS > 0.3);
+  assert.ok(gtoToGeo.hohmann.propellantMassFraction > 0.4 && gtoToGeo.hohmann.propellantMassFraction < 0.5);
+
+  const meo = calculateOrbit(PRESET_ORBITS.find(p => p.id === "meo-nav"));
+  const walker = generateWalkerConstellation(
+    meo,
+    { totalSats: 24, planes: 3, phasing: 1 },
+    0,
+    GROUND_STATIONS[0],
+    10
+  );
+  assert.equal(walker.satellites.length, 24);
+  assert.equal(walker.planeRings.length, 3);
+  assert.ok(walker.visibleAtStationCount >= 4, `Expected >=4 MEO nav sats visible, got ${walker.visibleAtStationCount}`);
+
+  const csv = generateEphemerisCSV(meo, Date.UTC(2026, 10, 15, 0, 0, 0), 1.0, 20);
+  const rows = csv.trim().split("\n");
+  assert.equal(rows.length, 22);
+  assert.ok(rows[0].startsWith("step,utc_iso,elapsed_sec"));
 });

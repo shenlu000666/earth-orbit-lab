@@ -184,6 +184,22 @@ body {
   color: #a7f3d0;
 }
 
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.77rem;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox-row input[type="checkbox"] {
+  accent-color: var(--cyan);
+  width: 15px;
+  height: 15px;
+}
+
 .btn-share {
   font-size: 0.77rem;
   font-weight: 600;
@@ -528,10 +544,30 @@ canvas {
   aspect-ratio: 720 / 440;
 }
 
+#orbitWebglCanvas,
 #orbit3dCanvas {
   cursor: grab;
   touch-action: none;
   outline: none;
+}
+
+#orbitWebglCanvas:active,
+#orbit3dCanvas:active {
+  cursor: grabbing;
+}
+
+.canvas-hud {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  pointer-events: none;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.72rem;
+  color: #bae6fd;
+  background: rgba(5, 11, 26, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  padding: 3px 8px;
+  border-radius: 6px;
 }
 
 #orbit3dCanvas:focus-visible,
@@ -540,10 +576,6 @@ select:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
-}
-
-#orbit3dCanvas:active {
-  cursor: grabbing;
 }
 
 .canvas-wrap-interactive {
@@ -589,6 +621,7 @@ input:focus-visible {
 .dot-perigee { background: #34d399; }
 .dot-apogee { background: #fb7185; }
 .dot-sat { background: #facc15; box-shadow: 0 0 6px #facc15; }
+.dot-transfer { background: #fbbf24; }
 .dot-eq { background: #38bdf8; }
 .dot-track { background: #a78bfa; }
 .dot-footprint { background: #38bdf8; }
