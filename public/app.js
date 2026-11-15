@@ -42,8 +42,10 @@ const state = {
   trueAnomalyDeg: 25.0,
   targetAltKm: 35786,
   playing: true,
-  timeWarp: 120,
+  timeWarpMode: "auto",
+  timeWarp: 220,
   simElapsedSec: 0,
+  lastTrackRefreshMs: 0,
   gmstRad: 0.35,
   camera: {
     yaw: -0.68,
@@ -247,7 +249,12 @@ function setupControls() {
   });
 
   els.timeWarpSelect.addEventListener("change", e => {
-    state.timeWarp = Number(e.target.value) || 120;
+    if (e.target.value === "auto") {
+      state.timeWarpMode = "auto";
+    } else {
+      state.timeWarpMode = "manual";
+      state.timeWarp = Number(e.target.value) || 220;
+    }
   });
 
   els.resetCamBtn.addEventListener("click", () => {
@@ -377,10 +384,9 @@ function updateTelemetryUI(res) {
   ]);
 }
 
-// 3D Projection Helper
-function project3D([x, y, z], cam, width, height, scale) {
+// 3D Projection Helper (units: x,y,z,camDistKm in km; scale in px/km)
+function project3D([x, y, z], cam, width, height, scale, camDistKm) {
   // ECI: Z is North Pole, X is Vernal Equinox, Y is 90°E in equatorial plane
-  // Rotate around Z by yaw, then tilt by pitch
   const cy = Math.cos(cam.yaw);
   const sy = Math.sin(cam.yaw);
   const x1 = x * cy - y * sy;
@@ -393,7 +399,7 @@ function project3D([x, y, z], cam, width, height, scale) {
   const screenY = -z1 * cp + y1 * sp;
   const depth = y1 * cp + z1 * sp; // depth > 0 means further away, depth < 0 means closer to viewer
 
-  const perspective = 1 / (1 + depth / (scale * 9.5));
+  const perspective = 1 / Math.max(0.25, 1 + depth / camDistKm);
   return {
     px: width * 0.5 + screenX * scale * perspective,
     py: height * 0.5 + screenY * scale * perspective,
@@ -411,16 +417,18 @@ function draw3DScene() {
 
   if (!state.orbitResult) return;
   const el = state.orbitResult.elements;
-  const maxExtentKm = Math.max(el.apogeeRadiusKm * 1.18, EARTH.R_EQ * 1.9);
-  const baseScale = (Math.min(W, H) * 0.42 * state.camera.zoom) / maxExtentKm;
+  // Fit orbit comfortably with margin so LEO has a large crisp globe & orbit, and HEO/GEO fits full ellipse
+  const maxExtentKm = Math.max(el.apogeeRadiusKm * 1.15, EARTH.R_EQ * 1.48);
+  const baseScale = (Math.min(W, H) * 0.41 * state.camera.zoom) / maxExtentKm;
+  const camDistKm = maxExtentKm * 4.2;
   const cam = state.camera;
 
   // Starfield subtle dots (deterministic)
-  ctx.fillStyle = "rgba(200, 225, 255, 0.32)";
-  for (let i = 0; i < 48; i++) {
-    const sx = ((i * 173 + 29) % W);
-    const sy = ((i * 293 + 71) % H);
-    ctx.fillRect(sx, sy, i % 3 === 0 ? 1.6 : 1, i % 3 === 0 ? 1.6 : 1);
+  ctx.fillStyle = "rgba(200, 225, 255, 0.34)";
+  for (let i = 0; i < 52; i++) {
+    const sx = (i * 173 + 29) % W;
+    const sy = (i * 293 + 71) % H;
+    ctx.fillRect(sx, sy, i % 3 === 0 ? 1.7 : 1, i % 3 === 0 ? 1.7 : 1);
   }
 
   const incRad = el.inclinationDeg * DEG2RAD;
@@ -440,12 +448,34 @@ function draw3DScene() {
       argPerigeeRad: argpRad,
       nuRad: nu
     });
-    orbitPts.push({ rEci, proj: project3D(rEci, cam, W, H, baseScale) });
+    orbitPts.push({ rEci, proj: project3D(rEci, cam, W, H, baseScale, camDistKm) });
   }
 
-  // Draw back half of orbit (depth > 0)
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = "rgba(167, 139, 250, 0.35)";
+  // Sample equatorial reference ring
+  const eqRingR = Math.min(maxExtentKm * 0.92, Math.max(EARTH.R_EQ * 1.28, el.semiMajorAxisKm * 0.88));
+  const eqPts = [];
+  const NEQ = 96;
+  for (let i = 0; i <= NEQ; i++) {
+    const th = (i / NEQ) * 2 * Math.PI;
+    eqPts.push(project3D([eqRingR * Math.cos(th), eqRingR * Math.sin(th), 0], cam, W, H, baseScale, camDistKm));
+  }
+
+  // 1) Draw BACK half of equatorial ring & orbit BEFORE Earth (so Earth naturally occludes hidden segments)
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+  ctx.setLineDash([4, 5]);
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  for (let i = 0; i < NEQ; i++) {
+    if (eqPts[i].depth > 0 || eqPts[i + 1].depth > 0) {
+      ctx.moveTo(eqPts[i].px, eqPts[i].py);
+      ctx.lineTo(eqPts[i + 1].px, eqPts[i + 1].py);
+    }
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.lineWidth = 2.0;
+  ctx.strokeStyle = "rgba(167, 139, 250, 0.52)";
   ctx.beginPath();
   for (let i = 0; i < N; i++) {
     const a = orbitPts[i].proj;
@@ -457,74 +487,91 @@ function draw3DScene() {
   }
   ctx.stroke();
 
-  // Equatorial reference ring (radius = max(1.35 R_E, 0.75 a))
-  const eqRingR = Math.min(maxExtentKm * 0.85, Math.max(EARTH.R_EQ * 1.35, el.semiMajorAxisKm * 0.85));
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
-  ctx.setLineDash([4, 5]);
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  for (let i = 0; i <= 90; i++) {
-    const th = (i / 90) * 2 * Math.PI;
-    const p = project3D([eqRingR * Math.cos(th), eqRingR * Math.sin(th), 0], cam, W, H, baseScale);
-    if (i === 0) ctx.moveTo(p.px, p.py);
-    else ctx.lineTo(p.px, p.py);
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Draw Earth Sphere
-  const center = project3D([0, 0, 0], cam, W, H, baseScale);
-  const earthRadiusPx = Math.max(10, EARTH.R_EQ * baseScale);
+  // 2) Draw Earth Sphere
+  const center = project3D([0, 0, 0], cam, W, H, baseScale, camDistKm);
+  const ratio = Math.min(0.85, EARTH.R_EQ / camDistKm);
+  const earthRadiusPx = Math.max(8, (EARTH.R_EQ * baseScale) / Math.sqrt(1 - ratio * ratio));
 
   // Atmosphere glow
   const glow = ctx.createRadialGradient(
     center.px,
     center.py,
-    earthRadiusPx * 0.85,
+    earthRadiusPx * 0.88,
     center.px,
     center.py,
-    earthRadiusPx * 1.32
+    earthRadiusPx * 1.28
   );
-  glow.addColorStop(0, "rgba(56, 189, 248, 0.25)");
+  glow.addColorStop(0, "rgba(56, 189, 248, 0.28)");
   glow.addColorStop(1, "rgba(56, 189, 248, 0)");
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(center.px, center.py, earthRadiusPx * 1.32, 0, Math.PI * 2);
+  ctx.arc(center.px, center.py, earthRadiusPx * 1.28, 0, Math.PI * 2);
   ctx.fill();
 
   // Shaded Earth globe
   const globeGrad = ctx.createRadialGradient(
     center.px - earthRadiusPx * 0.32,
     center.py - earthRadiusPx * 0.32,
-    earthRadiusPx * 0.1,
+    earthRadiusPx * 0.08,
     center.px,
     center.py,
     earthRadiusPx
   );
-  globeGrad.addColorStop(0, "#1d4ed8");
-  globeGrad.addColorStop(0.58, "#0f295c");
+  globeGrad.addColorStop(0, "#2563eb");
+  globeGrad.addColorStop(0.55, "#0f2c67");
   globeGrad.addColorStop(1, "#050d24");
   ctx.fillStyle = globeGrad;
   ctx.beginPath();
   ctx.arc(center.px, center.py, earthRadiusPx, 0, Math.PI * 2);
   ctx.fill();
 
-  // Earth graticule & continents on front hemisphere (depth <= 0)
-  if (earthRadiusPx > 18) {
-    ctx.strokeStyle = "rgba(125, 211, 252, 0.16)";
-    ctx.lineWidth = 0.8;
+  // Earth graticule & continents clipped cleanly to Earth disk
+  if (earthRadiusPx > 14) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(center.px, center.py, earthRadiusPx, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.2)";
+    ctx.lineWidth = 0.85;
     for (let lat = -60; lat <= 60; lat += 30) {
       ctx.beginPath();
       let penDown = false;
       const phi = lat * DEG2RAD;
-      for (let lon = 0; lon <= 360; lon += 8) {
+      for (let lon = 0; lon <= 360; lon += 6) {
         const lam = lon * DEG2RAD + state.gmstRad;
         const pt = [
           EARTH.R_EQ * Math.cos(phi) * Math.cos(lam),
           EARTH.R_EQ * Math.cos(phi) * Math.sin(lam),
           EARTH.R_EQ * Math.sin(phi)
         ];
-        const pr = project3D(pt, cam, W, H, baseScale);
+        const pr = project3D(pt, cam, W, H, baseScale, camDistKm);
+        if (pr.depth <= 0) {
+          if (!penDown) {
+            ctx.moveTo(pr.px, pr.py);
+            penDown = true;
+          } else {
+            ctx.lineTo(pr.px, pr.py);
+          }
+        } else {
+          penDown = false;
+        }
+      }
+      ctx.stroke();
+    }
+
+    for (let lon = 0; lon < 360; lon += 30) {
+      ctx.beginPath();
+      let penDown = false;
+      const lam = lon * DEG2RAD + state.gmstRad;
+      for (let lat = -80; lat <= 80; lat += 8) {
+        const phi = lat * DEG2RAD;
+        const pt = [
+          EARTH.R_EQ * Math.cos(phi) * Math.cos(lam),
+          EARTH.R_EQ * Math.cos(phi) * Math.sin(lam),
+          EARTH.R_EQ * Math.sin(phi)
+        ];
+        const pr = project3D(pt, cam, W, H, baseScale, camDistKm);
         if (pr.depth <= 0) {
           if (!penDown) {
             ctx.moveTo(pr.px, pr.py);
@@ -540,8 +587,9 @@ function draw3DScene() {
     }
 
     // 3D Continents rotated by GMST
-    ctx.strokeStyle = "rgba(52, 211, 153, 0.55)";
-    ctx.lineWidth = 1.1;
+    ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
+    ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
+    ctx.lineWidth = 1.15;
     for (const poly of CONTINENTS) {
       ctx.beginPath();
       let penDown = false;
@@ -553,8 +601,8 @@ function draw3DScene() {
           EARTH.R_EQ * Math.cos(phi) * Math.sin(lam),
           EARTH.R_EQ * Math.sin(phi)
         ];
-        const pr = project3D(pt, cam, W, H, baseScale);
-        if (pr.depth <= 0) {
+        const pr = project3D(pt, cam, W, H, baseScale, camDistKm);
+        if (pr.depth <= EARTH.R_EQ * 0.08) {
           if (!penDown) {
             ctx.moveTo(pr.px, pr.py);
             penDown = true;
@@ -567,33 +615,77 @@ function draw3DScene() {
       }
       ctx.stroke();
     }
+    ctx.restore();
   }
 
-  // Polar axis N
-  const northPole = project3D([0, 0, EARTH.R_EQ * 1.38], cam, W, H, baseScale);
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+  // Subtle limb rim highlight
+  ctx.strokeStyle = "rgba(96, 165, 250, 0.45)";
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.moveTo(center.px, center.py);
-  ctx.lineTo(northPole.px, northPole.py);
+  ctx.arc(center.px, center.py, earthRadiusPx, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "11px sans-serif";
-  ctx.fillText("N", northPole.px + 4, northPole.py - 3);
 
-  // Draw front half of orbit (depth <= 0)
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = "#a78bfa";
+  // Polar axis N
+  const northPoleSurface = project3D([0, 0, EARTH.R_EQ], cam, W, H, baseScale, camDistKm);
+  const northPoleTip = project3D([0, 0, EARTH.R_EQ * 1.35], cam, W, H, baseScale, camDistKm);
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(northPoleSurface.px, northPoleSurface.py);
+  ctx.lineTo(northPoleTip.px, northPoleTip.py);
+  ctx.stroke();
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText("N", northPoleTip.px + 4, northPoleTip.py - 3);
+
+  // 3) Draw FRONT half of equatorial ring & orbit AFTER Earth
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.34)";
+  ctx.setLineDash([4, 5]);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let i = 0; i < NEQ; i++) {
+    if (eqPts[i].depth <= 0 && eqPts[i + 1].depth <= 0) {
+      ctx.moveTo(eqPts[i].px, eqPts[i].py);
+      ctx.lineTo(eqPts[i + 1].px, eqPts[i + 1].py);
+    }
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.lineWidth = 2.7;
+  ctx.strokeStyle = "#c084fc";
   ctx.beginPath();
   for (let i = 0; i < N; i++) {
     const a = orbitPts[i].proj;
     const b = orbitPts[i + 1].proj;
-    if (a.depth <= 0 || b.depth <= 0) {
+    if (a.depth <= 0 && b.depth <= 0) {
       ctx.moveTo(a.px, a.py);
       ctx.lineTo(b.px, b.py);
     }
   }
   ctx.stroke();
+
+  // Comet motion trail behind satellite (45 deg arc)
+  const curNuRad = el.trueAnomalyDeg * DEG2RAD;
+  const TRAIL_STEPS = 24;
+  for (let s = 0; s < TRAIL_STEPS; s++) {
+    const nuA = curNuRad - ((TRAIL_STEPS - s) / TRAIL_STEPS) * 0.72;
+    const nuB = curNuRad - ((TRAIL_STEPS - s - 1) / TRAIL_STEPS) * 0.72;
+    const stA = keplerianToECI({ aKm: el.semiMajorAxisKm, e: el.eccentricity, incRad, raanRad, argPerigeeRad: argpRad, nuRad: nuA });
+    const stB = keplerianToECI({ aKm: el.semiMajorAxisKm, e: el.eccentricity, incRad, raanRad, argPerigeeRad: argpRad, nuRad: nuB });
+    const pA = project3D(stA.rEci, cam, W, H, baseScale, camDistKm);
+    const pB = project3D(stB.rEci, cam, W, H, baseScale, camDistKm);
+    const occludedA = pA.depth > 0 && Math.hypot(pA.px - center.px, pA.py - center.py) < earthRadiusPx * 0.98;
+    if (!occludedA) {
+      const alpha = ((s + 1) / TRAIL_STEPS) * 0.85;
+      ctx.strokeStyle = `rgba(250, 204, 21, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 1.6 + (s / TRAIL_STEPS) * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(pA.px, pA.py);
+      ctx.lineTo(pB.px, pB.py);
+      ctx.stroke();
+    }
+  }
 
   // Perigee & Apogee Markers
   const perigeeState = keplerianToECI({
@@ -612,50 +704,71 @@ function draw3DScene() {
     argPerigeeRad: argpRad,
     nuRad: Math.PI
   });
-  const pProj = project3D(perigeeState.rEci, cam, W, H, baseScale);
-  const aProj = project3D(apogeeState.rEci, cam, W, H, baseScale);
+  const pProj = project3D(perigeeState.rEci, cam, W, H, baseScale, camDistKm);
+  const aProj = project3D(apogeeState.rEci, cam, W, H, baseScale, camDistKm);
 
-  drawMarker(ctx, pProj.px, pProj.py, "#34d399", "P");
-  drawMarker(ctx, aProj.px, aProj.py, "#fb7185", "A");
+  const pOccluded = pProj.depth > 0 && Math.hypot(pProj.px - center.px, pProj.py - center.py) < earthRadiusPx;
+  const aOccluded = aProj.depth > 0 && Math.hypot(aProj.px - center.px, aProj.py - center.py) < earthRadiusPx;
+  if (!pOccluded) drawMarker(ctx, pProj.px, pProj.py, "#34d399", "P");
+  if (!aOccluded) drawMarker(ctx, aProj.px, aProj.py, "#fb7185", "A");
 
   // Current Satellite Position & Velocity Vector
   const inst = state.orbitResult.instantaneous;
-  const satProj = project3D(inst.rEciKm, cam, W, H, baseScale);
+  const satProj = project3D(inst.rEciKm, cam, W, H, baseScale, camDistKm);
+  const satOccluded =
+    satProj.depth > 0 && Math.hypot(satProj.px - center.px, satProj.py - center.py) < earthRadiusPx * 0.98;
 
-  // Radius line from Earth center to satellite
-  ctx.strokeStyle = "rgba(250, 204, 21, 0.35)";
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(center.px, center.py);
-  ctx.lineTo(satProj.px, satProj.py);
-  ctx.stroke();
+  // Sub-satellite nadir line to Earth surface
+  const rMag = Math.hypot(...inst.rEciKm) || 1;
+  const nadirEci = inst.rEciKm.map(c => (c / rMag) * EARTH.R_EQ);
+  const nadirProj = project3D(nadirEci, cam, W, H, baseScale, camDistKm);
+  if (!satOccluded) {
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(nadirProj.px, nadirProj.py);
+    ctx.lineTo(satProj.px, satProj.py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Velocity vector arrow
   const vMag = Math.hypot(...inst.vEciKmS) || 1;
-  const vArrowLenKm = maxExtentKm * 0.22;
+  const vArrowLenKm = maxExtentKm * 0.2;
   const vTipEci = [
     inst.rEciKm[0] + (inst.vEciKmS[0] / vMag) * vArrowLenKm,
     inst.rEciKm[1] + (inst.vEciKmS[1] / vMag) * vArrowLenKm,
     inst.rEciKm[2] + (inst.vEciKmS[2] / vMag) * vArrowLenKm
   ];
-  const vTipProj = project3D(vTipEci, cam, W, H, baseScale);
-  ctx.strokeStyle = "#facc15";
-  ctx.lineWidth = 2;
+  const vTipProj = project3D(vTipEci, cam, W, H, baseScale, camDistKm);
+  ctx.strokeStyle = satOccluded ? "rgba(250, 204, 21, 0.35)" : "#facc15";
+  ctx.lineWidth = 2.1;
   ctx.beginPath();
   ctx.moveTo(satProj.px, satProj.py);
   ctx.lineTo(vTipProj.px, vTipProj.py);
   ctx.stroke();
 
   // Glowing satellite dot
-  ctx.fillStyle = "rgba(250, 204, 21, 0.28)";
+  ctx.fillStyle = satOccluded ? "rgba(250, 204, 21, 0.14)" : "rgba(250, 204, 21, 0.34)";
   ctx.beginPath();
-  ctx.arc(satProj.px, satProj.py, 10, 0, Math.PI * 2);
+  ctx.arc(satProj.px, satProj.py, 11, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#facc15";
+  ctx.fillStyle = satOccluded ? "rgba(250, 204, 21, 0.5)" : "#facc15";
   ctx.beginPath();
-  ctx.arc(satProj.px, satProj.py, 4.6, 0, Math.PI * 2);
+  ctx.arc(satProj.px, satProj.py, 5, 0, Math.PI * 2);
   ctx.fill();
+
+  // Top-left live simulation HUD
+  const effWarp = getEffectiveTimeWarp();
+  ctx.fillStyle = "rgba(186, 230, 253, 0.86)";
+  ctx.font = "11px monospace";
+  ctx.fillText(
+    `仿真时钟 +${formatDuration(state.simElapsedSec)} · 演化速率 ${Math.round(effWarp)}×`,
+    12,
+    20
+  );
 }
 
 function drawMarker(ctx, x, y, color, label) {
@@ -804,6 +917,13 @@ function drawGroundTrackMap() {
   ctx.fillText("180°E", W - 42, H - 8);
 }
 
+function getEffectiveTimeWarp() {
+  if (state.timeWarpMode === "auto" && state.orbitResult) {
+    return Math.max(30, state.orbitResult.kinematics.periodSec / 25);
+  }
+  return state.timeWarp;
+}
+
 // Animation Loop
 let lastFrameMs = performance.now();
 function animate(nowMs) {
@@ -811,7 +931,7 @@ function animate(nowMs) {
   lastFrameMs = nowMs;
 
   if (state.playing && state.orbitResult) {
-    const dtSim = dtRealSec * state.timeWarp;
+    const dtSim = dtRealSec * getEffectiveTimeWarp();
     state.simElapsedSec += dtSim;
     state.gmstRad = (state.gmstRad + EARTH.OMEGA_E * dtSim) % (2 * Math.PI);
 
@@ -828,7 +948,6 @@ function animate(nowMs) {
     els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
     els.trueAnomalyRange.value = state.trueAnomalyDeg;
 
-    // Recompute instantaneous state without heavy ground-track resampling every frame
     const res = calculateOrbit({
       mode: state.mode,
       perigeeAltKm: state.perigeeAltKm,
@@ -843,6 +962,12 @@ function animate(nowMs) {
     });
     res.instantaneous.subSatellite = eciToSubsatellitePoint(res.instantaneous.rEciKm, state.gmstRad);
     state.orbitResult = res;
+
+    if (nowMs - state.lastTrackRefreshMs > 450) {
+      state.groundTrack = sampleGroundTrack(res, 2.2, 120, state.gmstRad);
+      state.lastTrackRefreshMs = nowMs;
+    }
+
     updateTelemetryUI(res);
   }
 
