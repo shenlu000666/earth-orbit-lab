@@ -312,8 +312,147 @@ export function logSliderToValue(sliderPos, minVal = 100, maxVal = 400000, slide
   return minVal * Math.pow(maxVal / minVal, t);
 }
 
+export const GROUND_STATIONS = [
+  { id: "beijing", name: "北京航天城测控中心", latDeg: 40.072, lonDeg: 116.258, altKm: 0.052 },
+  { id: "kashi", name: "喀什深空测控站", latDeg: 39.508, lonDeg: 76.031, altKm: 1.31 },
+  { id: "sanya", name: "三亚陆态测控站", latDeg: 18.312, lonDeg: 109.602, altKm: 0.045 },
+  { id: "wenchang", name: "文昌航天发射场", latDeg: 19.614, lonDeg: 110.951, altKm: 0.025 },
+  { id: "jiuquan", name: "酒泉卫星发射中心", latDeg: 40.96, lonDeg: 100.291, altKm: 1.0 },
+  { id: "xichang", name: "西昌卫星发射中心", latDeg: 28.246, lonDeg: 102.027, altKm: 1.83 }
+];
+
 /**
- * Convert ECI position at elapsed time dtSec (with GMST0) to sub-satellite lat/lon/alt
+ * Convert UTC Date or ms timestamp to Julian Date (JD)
+ */
+export function dateToJulianDate(dateOrMs = new Date()) {
+  const ms = typeof dateOrMs === "number" ? dateOrMs : dateOrMs.getTime();
+  return 2440587.5 + ms / 86400000;
+}
+
+/**
+ * Compute IAU 1982 Greenwich Mean Sidereal Time (GMST) in radians [0, 2π)
+ */
+export function computeGMST(dateOrMs = new Date()) {
+  const jd = dateToJulianDate(dateOrMs);
+  const d = jd - 2451545.0;
+  const T = d / 36525.0;
+  const gmstDeg =
+    280.46061837 +
+    360.98564736629 * d +
+    0.000387933 * T * T -
+    (T * T * T) / 38710000.0;
+  return normalizeDeg(gmstDeg) * DEG2RAD;
+}
+
+/**
+ * Compute Sun position in ECI [km] and geographic subsolar point (latDeg, lonDeg)
+ */
+export function computeSunPositionECI(dateOrMs = new Date(), gmstRad = null) {
+  const jd = dateToJulianDate(dateOrMs);
+  const n = jd - 2451545.0;
+  const Ldeg = normalizeDeg(280.46 + 0.9856474 * n);
+  const gRad = normalizeDeg(357.528 + 0.9856003 * n) * DEG2RAD;
+  const lambdaRad =
+    normalizeDeg(Ldeg + 1.915 * Math.sin(gRad) + 0.02 * Math.sin(2 * gRad)) * DEG2RAD;
+  const epsRad = (23.439 - 0.0000004 * n) * DEG2RAD;
+  const distAu = 1.00014 - 0.01671 * Math.cos(gRad) - 0.00014 * Math.cos(2 * gRad);
+  const distKm = distAu * 149597870.7;
+
+  const ux = Math.cos(lambdaRad);
+  const uy = Math.cos(epsRad) * Math.sin(lambdaRad);
+  const uz = Math.sin(epsRad) * Math.sin(lambdaRad);
+  const rSunEciKm = [ux * distKm, uy * distKm, uz * distKm];
+
+  const g = gmstRad === null ? computeGMST(dateOrMs) : gmstRad;
+  const raRad = Math.atan2(uy, ux);
+  const subsolarLatDeg = Math.asin(clamp(uz, -1, 1)) * RAD2DEG;
+  const subsolarLonDeg = wrapLonDeg((raRad - g) * RAD2DEG);
+
+  return {
+    uSunEci: [ux, uy, uz],
+    rSunEciKm,
+    distKm,
+    subsolarLatDeg,
+    subsolarLonDeg
+  };
+}
+
+/**
+ * Conical Earth shadow test (Umbra / Penumbra / Sunlight)
+ */
+export function evaluateSolarEclipse(rSatEciKm, rSunEciKm) {
+  const R_SUN_KM = 695700.0;
+  const sunDist = Math.hypot(rSunEciKm[0], rSunEciKm[1], rSunEciKm[2]) || 149597870.7;
+  const ux = rSunEciKm[0] / sunDist;
+  const uy = rSunEciKm[1] / sunDist;
+  const uz = rSunEciKm[2] / sunDist;
+
+  const proj = rSatEciKm[0] * ux + rSatEciKm[1] * uy + rSatEciKm[2] * uz;
+  if (proj >= 0) {
+    return { state: "sunlight", label: "☀ 阳照区", inShadow: false };
+  }
+
+  const s = -proj;
+  const dx = rSatEciKm[0] + s * ux;
+  const dy = rSatEciKm[1] + s * uy;
+  const dz = rSatEciKm[2] + s * uz;
+  const perpKm = Math.hypot(dx, dy, dz);
+
+  const sinUmbra = clamp((R_SUN_KM - EARTH.R_EQ) / sunDist, 0, 0.5);
+  const sinPenumbra = clamp((R_SUN_KM + EARTH.R_EQ) / sunDist, 0, 0.5);
+  const tanUmbra = sinUmbra / Math.sqrt(1 - sinUmbra * sinUmbra);
+  const tanPenumbra = sinPenumbra / Math.sqrt(1 - sinPenumbra * sinPenumbra);
+
+  const rUmbra = Math.max(0, EARTH.R_EQ - s * tanUmbra);
+  const rPenumbra = EARTH.R_EQ + s * tanPenumbra;
+
+  if (perpKm <= rUmbra) {
+    return { state: "umbra", label: "🌑 本影食区", inShadow: true };
+  }
+  if (perpKm <= rPenumbra) {
+    return { state: "penumbra", label: "🌗 半影过渡", inShadow: true };
+  }
+  return { state: "sunlight", label: "☀ 阳照区", inShadow: false };
+}
+
+/**
+ * Compute Day/Night Terminator curve points [lonDeg, latDeg] across [-180..180]
+ */
+export function computeTerminatorCurve(subsolarLatDeg, subsolarLonDeg, stepDeg = 3) {
+  const decRad =
+    (Math.abs(subsolarLatDeg) < 0.05 ? (subsolarLatDeg >= 0 ? 0.05 : -0.05) : subsolarLatDeg) *
+    DEG2RAD;
+  const tanDec = Math.tan(decRad);
+  const curve = [];
+  for (let lon = -180; lon <= 180; lon += stepDeg) {
+    const dLon = (lon - subsolarLonDeg) * DEG2RAD;
+    const latRad = Math.atan(-Math.cos(dLon) / tanDec);
+    curve.push([lon, latRad * RAD2DEG]);
+  }
+  const darkPoleLat = subsolarLatDeg >= 0 ? -90 : 90;
+  return { curve, darkPoleLat };
+}
+
+/**
+ * Convert WGS-84 Geodetic (latDeg, lonDeg, altKm) to ECEF [km]
+ */
+export function geodeticToECEF(latDeg, lonDeg, altKm = 0) {
+  const f = EARTH.FLATTENING;
+  const e2 = 2 * f - f * f;
+  const phi = latDeg * DEG2RAD;
+  const lam = lonDeg * DEG2RAD;
+  const sinPhi = Math.sin(phi);
+  const cosPhi = Math.cos(phi);
+  const N = EARTH.R_EQ / Math.sqrt(1 - e2 * sinPhi * sinPhi);
+
+  const x = (N + altKm) * cosPhi * Math.cos(lam);
+  const y = (N + altKm) * cosPhi * Math.sin(lam);
+  const z = (N * (1 - e2) + altKm) * sinPhi;
+  return [x, y, z];
+}
+
+/**
+ * Convert ECI position [km] to exact WGS-84 Geodetic lat/lon/alt (Bowring's method)
  */
 export function eciToSubsatellitePoint(rEci, gmstRad = 0) {
   const [x, y, z] = rEci;
@@ -327,15 +466,276 @@ export function eciToSubsatellitePoint(rEci, gmstRad = 0) {
   const zEcef = z;
 
   const lonDeg = wrapLonDeg(Math.atan2(yEcef, xEcef) * RAD2DEG);
-  const geocentricLatDeg = Math.asin(clamp(zEcef / rMag, -1, 1)) * RAD2DEG;
-  const altKm = rMag - EARTH.R_EQ;
+  const geocentricLatDeg = Math.asin(clamp(zEcef / (rMag || 1), -1, 1)) * RAD2DEG;
+
+  // Exact WGS-84 Bowring Geodetic Transformation
+  const a = EARTH.R_EQ;
+  const f = EARTH.FLATTENING;
+  const b = a * (1 - f);
+  const e2 = 2 * f - f * f;
+  const ep2 = (a * a - b * b) / (b * b);
+  const p = Math.hypot(xEcef, yEcef);
+
+  let geodeticLatRad;
+  let altKm;
+  if (p < 1e-6) {
+    geodeticLatRad = zEcef >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    altKm = Math.abs(zEcef) - b;
+  } else {
+    const theta = Math.atan2(zEcef * a, p * b);
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    geodeticLatRad = Math.atan2(
+      zEcef + ep2 * b * sinT * sinT * sinT,
+      p - e2 * a * cosT * cosT * cosT
+    );
+    const sinPhi = Math.sin(geodeticLatRad);
+    const cosPhi = Math.cos(geodeticLatRad);
+    const N = a / Math.sqrt(1 - e2 * sinPhi * sinPhi);
+    if (Math.abs(geodeticLatRad) < 75 * DEG2RAD) {
+      altKm = p / cosPhi - N;
+    } else {
+      altKm = zEcef / sinPhi - N * (1 - e2);
+    }
+  }
 
   return {
-    latDeg: geocentricLatDeg,
+    latDeg: geodeticLatRad * RAD2DEG,
+    geocentricLatDeg,
     lonDeg,
     altKm,
+    sphericalAltKm: rMag - EARTH.R_EQ,
     rMagKm: rMag
   };
+}
+
+/**
+ * Compute topocentric Azimuth / Elevation / Slant Range from a WGS-84 ground station
+ */
+export function computeTopocentricLookAngles(rSatEciKm, gmstRad, station, minElevationDeg = 10) {
+  const cosG = Math.cos(gmstRad);
+  const sinG = Math.sin(gmstRad);
+  const xSatEcef = cosG * rSatEciKm[0] + sinG * rSatEciKm[1];
+  const ySatEcef = -sinG * rSatEciKm[0] + cosG * rSatEciKm[1];
+  const zSatEcef = rSatEciKm[2];
+
+  const [xSta, ySta, zSta] = geodeticToECEF(station.latDeg, station.lonDeg, station.altKm || 0);
+  const rx = xSatEcef - xSta;
+  const ry = ySatEcef - ySta;
+  const rz = zSatEcef - zSta;
+  const rangeKm = Math.hypot(rx, ry, rz);
+
+  const phi = station.latDeg * DEG2RAD;
+  const lam = station.lonDeg * DEG2RAD;
+  const sinPhi = Math.sin(phi);
+  const cosPhi = Math.cos(phi);
+  const sinLam = Math.sin(lam);
+  const cosLam = Math.cos(lam);
+
+  // ECEF difference -> East, North, Up (ENU)
+  const east = -sinLam * rx + cosLam * ry;
+  const north = -sinPhi * cosLam * rx - sinPhi * sinLam * ry + cosPhi * rz;
+  const up = cosPhi * cosLam * rx + cosPhi * sinLam * ry + sinPhi * rz;
+
+  const elevationDeg = Math.asin(clamp(up / (rangeKm || 1), -1, 1)) * RAD2DEG;
+  const azimuthDeg = normalizeDeg(Math.atan2(east, north) * RAD2DEG);
+
+  return {
+    azimuthDeg,
+    elevationDeg,
+    rangeKm,
+    visible: elevationDeg >= minElevationDeg
+  };
+}
+
+/**
+ * Compute Earth central angle [rad] of visibility footprint for minimum elevation mask [deg]
+ */
+export function computeElevationFootprintAngle(radiusKm, minElevationDeg = 0) {
+  if (radiusKm <= EARTH.R_EQ) return 0;
+  const elRad = clamp(minElevationDeg, 0, 85) * DEG2RAD;
+  const ratio = clamp((EARTH.R_EQ * Math.cos(elRad)) / radiusKm, -1, 1);
+  return Math.max(0, Math.acos(ratio) - elRad);
+}
+
+/**
+ * Predict upcoming ground station passes over the next `hours` using J2 secular propagation
+ */
+export function predictGroundPasses(
+  orbitResult,
+  station,
+  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, maxPasses = 8 } = {}
+) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const { meanMotionRadPerSec } = orbitResult.kinematics;
+  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raan0 = raanDeg * DEG2RAD;
+  const argp0 = argPerigeeDeg * DEG2RAD;
+  const M0 = meanAnomalyDeg * DEG2RAD;
+  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const gmst0 = computeGMST(startUtcMs);
+
+  const evalAt = dtSec => {
+    const M = M0 + meanMotionRadPerSec * dtSec;
+    const E = solveKepler(M, e);
+    const nuRad = trueFromEccentric(E, e);
+    const { rEci } = keplerianToECI({
+      aKm,
+      e,
+      incRad,
+      raanRad: raan0 + raanDot * dtSec,
+      argPerigeeRad: argp0 + argpDot * dtSec,
+      nuRad
+    });
+    const gmst = gmst0 + EARTH.OMEGA_E * dtSec;
+    return computeTopocentricLookAngles(rEci, gmst, station, minElevationDeg);
+  };
+
+  const refineCrossing = (tLow, tHigh, rising) => {
+    let lo = tLow;
+    let hi = tHigh;
+    for (let i = 0; i < 10; i++) {
+      const mid = 0.5 * (lo + hi);
+      const look = evalAt(mid);
+      const above = look.elevationDeg >= minElevationDeg;
+      if (rising ? above : !above) hi = mid;
+      else lo = mid;
+    }
+    return 0.5 * (lo + hi);
+  };
+
+  const totalSec = hours * 3600;
+  const stepSec = Math.max(15, Math.min(45, Math.round(orbitResult.kinematics.periodSec / 180)));
+  const passes = [];
+
+  let inPass = false;
+  let aosDt = 0;
+  let aosAz = 0;
+  let bestEl = -90;
+  let bestDt = 0;
+  let bestRange = 0;
+  let prevLook = evalAt(0);
+  if (prevLook.visible) {
+    inPass = true;
+    aosDt = 0;
+    aosAz = prevLook.azimuthDeg;
+    bestEl = prevLook.elevationDeg;
+    bestDt = 0;
+    bestRange = prevLook.rangeKm;
+  }
+
+  for (let dt = stepSec; dt <= totalSec; dt += stepSec) {
+    const curLook = evalAt(dt);
+    if (!inPass && curLook.visible) {
+      aosDt = refineCrossing(dt - stepSec, dt, true);
+      const aosLook = evalAt(aosDt);
+      inPass = true;
+      aosAz = aosLook.azimuthDeg;
+      bestEl = curLook.elevationDeg;
+      bestDt = dt;
+      bestRange = curLook.rangeKm;
+    } else if (inPass && curLook.visible) {
+      if (curLook.elevationDeg > bestEl) {
+        bestEl = curLook.elevationDeg;
+        bestDt = dt;
+        bestRange = curLook.rangeKm;
+      }
+    } else if (inPass && !curLook.visible) {
+      const losDt = refineCrossing(dt - stepSec, dt, false);
+      const losLook = evalAt(losDt);
+
+      // Fine search peak TCA around bestDt
+      const fineStart = Math.max(aosDt, bestDt - stepSec);
+      const fineEnd = Math.min(losDt, bestDt + stepSec);
+      for (let f = fineStart; f <= fineEnd; f += 2) {
+        const fl = evalAt(f);
+        if (fl.elevationDeg > bestEl) {
+          bestEl = fl.elevationDeg;
+          bestDt = f;
+          bestRange = fl.rangeKm;
+        }
+      }
+
+      if (losDt - aosDt >= 20) {
+        passes.push({
+          aosUtcMs: startUtcMs + aosDt * 1000,
+          tcaUtcMs: startUtcMs + bestDt * 1000,
+          losUtcMs: startUtcMs + losDt * 1000,
+          durationSec: Math.round(losDt - aosDt),
+          aosAzimuthDeg: aosAz,
+          losAzimuthDeg: losLook.azimuthDeg,
+          maxElevationDeg: bestEl,
+          minRangeKm: bestRange
+        });
+        if (passes.length >= maxPasses) break;
+      }
+      inPass = false;
+    }
+    prevLook = curLook;
+  }
+
+  return passes;
+}
+
+/**
+ * Sample 1 full orbital period uniformly in time for telemetry profile plotting & exact eclipse integration
+ */
+export function sampleOrbitProfile(orbitResult, rSunEciKm = null, steps = 120) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg
+  } = orbitResult.elements;
+  const { periodSec, meanMotionRadPerSec } = orbitResult.kinematics;
+  const incRad = inclinationDeg * DEG2RAD;
+  const raanRad = raanDeg * DEG2RAD;
+  const argPerigeeRad = argPerigeeDeg * DEG2RAD;
+
+  const samples = [];
+  let eclipseSteps = 0;
+
+  for (let i = 0; i <= steps; i++) {
+    const tSec = (i / steps) * periodSec;
+    const M = meanMotionRadPerSec * tSec;
+    const E = solveKepler(M, e);
+    const nuRad = trueFromEccentric(E, e);
+    const { rEci, vEci } = keplerianToECI({
+      aKm,
+      e,
+      incRad,
+      raanRad,
+      argPerigeeRad,
+      nuRad
+    });
+    const speedKmS = Math.hypot(vEci[0], vEci[1], vEci[2]);
+    const sub = eciToSubsatellitePoint(rEci, 0);
+    const shadow = rSunEciKm ? evaluateSolarEclipse(rEci, rSunEciKm) : { state: "sunlight", inShadow: false };
+    if (i < steps && shadow.inShadow) eclipseSteps++;
+
+    samples.push({
+      tSec,
+      altKm: sub.altKm,
+      speedKmS,
+      latDeg: sub.latDeg,
+      inShadow: shadow.inShadow,
+      shadowState: shadow.state
+    });
+  }
+
+  const exactEclipseMin = ((eclipseSteps / steps) * periodSec) / 60;
+  return { samples, exactEclipseMin };
 }
 
 /**

@@ -1,4 +1,5 @@
-import { PRESET_ORBITS, calculateOrbit } from "../public/orbit-engine.js";
+import { PRESET_ORBITS, GROUND_STATIONS, calculateOrbit } from "../public/orbit-engine.js";
+import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -56,9 +57,129 @@ export function validateCalculateParams(params) {
 }
 
 /**
+ * Fetch live TLE from CelesTrak GP API with Cloudflare Edge Cache (2h TTL) + resilient fallback.
+ */
+async function handleTleEndpoint(request, url, ctx) {
+  const catnrParam = url.searchParams.get("catnr");
+  if (!catnrParam) {
+    return Response.json(
+      {
+        ok: true,
+        count: LIVE_TLE_SATELLITES.length,
+        satellites: LIVE_TLE_SATELLITES
+      },
+      { headers: JSON_HEADERS }
+    );
+  }
+
+  const catnr = Number(catnrParam);
+  if (!Number.isInteger(catnr) || catnr < 1 || catnr > 999999) {
+    return Response.json(
+      { ok: false, error: "Invalid NORAD catalog number (catnr)" },
+      { status: 400, headers: JSON_HEADERS }
+    );
+  }
+
+  const edgeCache = typeof caches !== "undefined" ? caches.default : null;
+  const cacheKey = new Request(`https://tle-cache.earth-orbit-lab.internal/catnr/${catnr}`, {
+    method: "GET"
+  });
+
+  if (edgeCache) {
+    try {
+      const cachedResp = await edgeCache.match(cacheKey);
+      if (cachedResp) {
+        const cachedData = await cachedResp.json();
+        return Response.json(
+          { ...cachedData, cacheHit: true, colo: request.cf?.colo || "EDGE" },
+          { headers: JSON_HEADERS }
+        );
+      }
+    } catch {
+      // Ignore cache lookup errors in local/non-worker runtimes
+    }
+  }
+
+  const fallbackEntry = LIVE_TLE_SATELLITES.find(s => s.catnr === catnr);
+  const upstreamUrl = `https://celestrak.org/NORAD/elements/gp.php?CATNR=${catnr}&FORMAT=TLE`;
+
+  try {
+    const resp = await fetch(upstreamUrl, {
+      headers: {
+        "user-agent": "EarthOrbitLab/1.2 (+https://earth-orbit-lab.pages.dev)"
+      },
+      signal: AbortSignal.timeout(3500)
+    });
+
+    if (resp.ok) {
+      const text = (await resp.text()).trim();
+      const lines = text
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+      const l1Idx = lines.findIndex(l => l.startsWith("1 "));
+      if (l1Idx !== -1 && lines[l1Idx + 1]?.startsWith("2 ")) {
+        const payload = {
+          ok: true,
+          source: "celestrak-live",
+          cacheHit: false,
+          catnr,
+          name: l1Idx > 0 ? lines[l1Idx - 1] : fallbackEntry?.name || `NORAD ${catnr}`,
+          line1: lines[l1Idx],
+          line2: lines[l1Idx + 1],
+          fetchedAt: new Date().toISOString(),
+          colo: request.cf?.colo || "EDGE"
+        };
+
+        if (edgeCache) {
+          const cacheable = new Response(JSON.stringify(payload), {
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "public, max-age=7200"
+            }
+          });
+          const putPromise = edgeCache.put(cacheKey, cacheable);
+          if (ctx && typeof ctx.waitUntil === "function") {
+            ctx.waitUntil(putPromise);
+          } else {
+            await putPromise.catch(() => {});
+          }
+        }
+
+        return Response.json(payload, { headers: JSON_HEADERS });
+      }
+    }
+  } catch {
+    // Fall through to curated fallback TLE when upstream is unreachable or rate-limited
+  }
+
+  if (fallbackEntry) {
+    return Response.json(
+      {
+        ok: true,
+        source: "curated-reference-tle",
+        cacheHit: false,
+        catnr,
+        name: fallbackEntry.name,
+        line1: fallbackEntry.line1,
+        line2: fallbackEntry.line2,
+        fetchedAt: new Date().toISOString(),
+        colo: request.cf?.colo || "EDGE"
+      },
+      { headers: JSON_HEADERS }
+    );
+  }
+
+  return Response.json(
+    { ok: false, error: `未能从 CelesTrak 获取 NORAD ${catnr} 星历，请直接粘贴两行 TLE 文本解算` },
+    { status: 502, headers: JSON_HEADERS }
+  );
+}
+
+/**
  * Shared Edge API request handler for both Cloudflare Workers and Pages Functions.
  */
-export async function handleApiRequest(request, { platform = "Cloudflare Edge" } = {}) {
+export async function handleApiRequest(request, { platform = "Cloudflare Edge", ctx = null } = {}) {
   const url = new URL(request.url);
 
   if (request.method === "OPTIONS") {
@@ -84,10 +205,15 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge" }
       {
         ok: true,
         count: PRESET_ORBITS.length,
-        presets: PRESET_ORBITS
+        presets: PRESET_ORBITS,
+        groundStations: GROUND_STATIONS
       },
       { headers: JSON_HEADERS }
     );
+  }
+
+  if (url.pathname === "/api/tle" && request.method === "GET") {
+    return handleTleEndpoint(request, url, ctx);
   }
 
   if (url.pathname === "/api/calculate") {

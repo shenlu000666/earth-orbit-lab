@@ -116,6 +116,74 @@ body {
   border-color: rgba(52, 211, 153, 0.36);
 }
 
+.pill-mono {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.75rem;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(148, 163, 184, 0.32);
+}
+
+.pill-amber {
+  color: #fef08a;
+  background: rgba(250, 204, 21, 0.14);
+  border-color: rgba(250, 204, 21, 0.38);
+}
+
+.pill-shadow {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.42);
+}
+
+.inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.select-full {
+  width: 100%;
+  flex: 1;
+  background: rgba(8, 15, 30, 0.92);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+
+.tle-textarea {
+  width: 100%;
+  background: rgba(5, 10, 22, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  color: #bae6fd;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.69rem;
+  line-height: 1.45;
+  resize: vertical;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.station-readout {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.73rem;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(8, 17, 34, 0.85);
+  border: 1px solid rgba(94, 142, 212, 0.24);
+  color: #cbd5e1;
+}
+
+.station-readout.visible {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(6, 36, 32, 0.62);
+  color: #a7f3d0;
+}
+
 .btn-share {
   font-size: 0.77rem;
   font-weight: 600;
@@ -524,6 +592,81 @@ input:focus-visible {
 .dot-eq { background: #38bdf8; }
 .dot-track { background: #a78bfa; }
 .dot-footprint { background: #38bdf8; }
+.dot-station { background: #34d399; box-shadow: 0 0 5px #34d399; }
+.dot-night { background: #312e81; border: 1px solid #818cf8; }
+
+.analysis-grid {
+  display: grid;
+  grid-template-columns: 1.08fr 0.92fr;
+  gap: 16px;
+}
+
+.analysis-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.analysis-card h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #f0f6ff;
+}
+
+.profile-canvas-wrap {
+  position: relative;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(94, 142, 212, 0.2);
+  background: rgba(5, 11, 24, 0.9);
+}
+
+#orbitProfileCanvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 680 / 210;
+  cursor: crosshair;
+}
+
+.pass-table-wrap {
+  max-height: 215px;
+  overflow-y: auto;
+  border-radius: 9px;
+  border: 1px solid rgba(94, 142, 212, 0.18);
+  background: rgba(5, 11, 24, 0.72);
+}
+
+.pass-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+}
+
+.pass-table th,
+.pass-table td {
+  padding: 7px 9px;
+  text-align: left;
+  border-bottom: 1px solid rgba(94, 142, 212, 0.12);
+}
+
+.pass-table th {
+  position: sticky;
+  top: 0;
+  background: rgba(11, 20, 40, 0.96);
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.pass-table td {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  color: var(--text-main);
+}
+
+.pass-peak {
+  color: #34d399;
+  font-weight: 600;
+}
 
 .kpi-strip {
   display: grid;
@@ -617,7 +760,8 @@ input:focus-visible {
   .workspace {
     grid-template-columns: 1fr;
   }
-  .viz-grid {
+  .viz-grid,
+  .analysis-grid {
     grid-template-columns: 1fr;
   }
   .kpi-strip {

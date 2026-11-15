@@ -3,6 +3,7 @@ import {
   DEG2RAD,
   RAD2DEG,
   PRESET_ORBITS,
+  GROUND_STATIONS,
   calculateOrbit,
   keplerianToECI,
   eciToSubsatellitePoint,
@@ -10,8 +11,18 @@ import {
   trueFromEccentric,
   sampleGroundTrack,
   valueToLogSlider,
-  logSliderToValue
+  logSliderToValue,
+  computeGMST,
+  computeSunPositionECI,
+  evaluateSolarEclipse,
+  computeTerminatorCurve,
+  computeTopocentricLookAngles,
+  computeElevationFootprintAngle,
+  predictGroundPasses,
+  sampleOrbitProfile
 } from "./orbit-engine.js";
+import { LIVE_TLE_SATELLITES } from "./tle-catalog.js";
+import { propagateTLEToState } from "./tle-propagator.js";
 
 // Simplified world continent outlines [lon, lat] for crisp 2D & 3D rendering
 const CONTINENTS = [
@@ -37,6 +48,9 @@ const SMA_LOG_MIN = 6460;
 const SMA_LOG_MAX = 406000;
 
 const state = {
+  sourceMode: "preset", // "preset" | "tle"
+  activeTleRaw: "",
+  activeTleName: "",
   mode: "altitudes",
   activePresetId: "iss",
   perigeeAltKm: 408,
@@ -51,10 +65,20 @@ const state = {
   playing: true,
   timeWarpMode: "auto",
   timeWarp: 220,
+  epochUtcMs: Date.now(),
   simElapsedSec: 0,
   lastTrackRefreshMs: 0,
   lastTelemetryUiMs: 0,
-  gmstRad: 0.35,
+  gmstRad: computeGMST(Date.now()),
+  sunInfo: computeSunPositionECI(Date.now()),
+  shadowInfo: { state: "sunlight", label: "☀ 阳照区", inShadow: false },
+  stationId: "beijing",
+  customStation: { id: "custom", name: "自定义地面站", latDeg: 31.23, lonDeg: 121.47, altKm: 0.02 },
+  minElevationDeg: 10,
+  stationLook: null,
+  passes: [],
+  orbitProfile: { samples: [], exactEclipseMin: 0 },
+  hoverProfileSample: null,
   camera: {
     yaw: -0.68,
     pitch: 0.42,
@@ -70,11 +94,25 @@ const state = {
 
 // DOM Elements
 const els = {
-  presetList: document.getElementById("presetList"),
-  presetDesc: document.getElementById("presetDesc"),
+  utcClockBadge: document.getElementById("utcClockBadge"),
+  syncNowBtn: document.getElementById("syncNowBtn"),
+  eclipseBadge: document.getElementById("eclipseBadge"),
   regimeBadge: document.getElementById("regimeBadge"),
   edgeBadge: document.getElementById("edgeBadge"),
   shareUrlBtn: document.getElementById("shareUrlBtn"),
+  sourcePresetBtn: document.getElementById("sourcePresetBtn"),
+  sourceTleBtn: document.getElementById("sourceTleBtn"),
+  sourcePresetGroup: document.getElementById("sourcePresetGroup"),
+  sourceTleGroup: document.getElementById("sourceTleGroup"),
+  presetList: document.getElementById("presetList"),
+  presetDesc: document.getElementById("presetDesc"),
+  liveTleSelect: document.getElementById("liveTleSelect"),
+  fetchLiveTleBtn: document.getElementById("fetchLiveTleBtn"),
+  customCatnrInput: document.getElementById("customCatnrInput"),
+  fetchCatnrBtn: document.getElementById("fetchCatnrBtn"),
+  tleTextarea: document.getElementById("tleTextarea"),
+  applyTleBtn: document.getElementById("applyTleBtn"),
+  tleStatusOutput: document.getElementById("tleStatusOutput"),
   modeAltBtn: document.getElementById("modeAltBtn"),
   modeKepBtn: document.getElementById("modeKepBtn"),
   altInputsGroup: document.getElementById("altInputsGroup"),
@@ -95,6 +133,10 @@ const els = {
   argPerigeeRange: document.getElementById("argPerigeeRange"),
   trueAnomaly: document.getElementById("trueAnomaly"),
   trueAnomalyRange: document.getElementById("trueAnomalyRange"),
+  stationSelect: document.getElementById("stationSelect"),
+  minElevation: document.getElementById("minElevation"),
+  minElevationRange: document.getElementById("minElevationRange"),
+  stationLiveReadout: document.getElementById("stationLiveReadout"),
   targetAlt: document.getElementById("targetAlt"),
   targetAltRange: document.getElementById("targetAltRange"),
   edgeVerifyBtn: document.getElementById("edgeVerifyBtn"),
@@ -106,6 +148,12 @@ const els = {
   orbit3dCanvas: document.getElementById("orbit3dCanvas"),
   groundTrackCanvas: document.getElementById("groundTrackCanvas"),
   groundTrackTooltip: document.getElementById("groundTrackTooltip"),
+  orbitProfileCanvas: document.getElementById("orbitProfileCanvas"),
+  profileTooltip: document.getElementById("profileTooltip"),
+  profileSummaryPill: document.getElementById("profileSummaryPill"),
+  passStationSubtitle: document.getElementById("passStationSubtitle"),
+  refreshPassesBtn: document.getElementById("refreshPassesBtn"),
+  passTableBody: document.getElementById("passTableBody"),
   kpiPeriod: document.getElementById("kpiPeriod"),
   kpiPeriodSub: document.getElementById("kpiPeriodSub"),
   kpiSpeed: document.getElementById("kpiSpeed"),
@@ -126,15 +174,15 @@ const els = {
 // High-DPI Canvas Sizing Cache
 const canvasMetrics = new WeakMap();
 
-function prepareHiDPICanvas(canvas) {
+function prepareHiDPICanvas(canvas, fallbackAspect = 720 / 440) {
   let meta = canvasMetrics.get(canvas);
   if (!meta) {
     meta = { cssW: 720, cssH: 440, dpr: 1 };
     canvasMetrics.set(canvas, meta);
   }
   const rect = canvas.getBoundingClientRect();
-  const cssW = Math.max(200, Math.round(rect.width || 720));
-  const cssH = Math.max(140, Math.round(rect.height || (cssW * 440) / 720));
+  const cssW = Math.max(200, Math.round(rect.width || 680));
+  const cssH = Math.max(130, Math.round(rect.height || cssW / fallbackAspect));
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const targetW = Math.round(cssW * dpr);
   const targetH = Math.round(cssH * dpr);
@@ -157,9 +205,11 @@ function setupCanvasObservers() {
     const ro = new ResizeObserver(() => {
       draw3DScene();
       drawGroundTrackMap();
+      drawOrbitProfileChart();
     });
     ro.observe(els.orbit3dCanvas);
     ro.observe(els.groundTrackCanvas);
+    ro.observe(els.orbitProfileCanvas);
   }
 }
 
@@ -173,6 +223,20 @@ function setTextIfChanged(el, text) {
   }
 }
 
+function getSimUtcMs() {
+  return state.epochUtcMs + state.simElapsedSec * 1000;
+}
+
+function formatUtcIsoShort(ms) {
+  const iso = new Date(ms).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)}`;
+}
+
+function formatUtcTimeOnly(ms) {
+  const iso = new Date(ms).toISOString();
+  return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`;
+}
+
 function formatDuration(sec) {
   const hrs = Math.floor(sec / 3600);
   const mins = Math.floor((sec % 3600) / 60);
@@ -183,7 +247,12 @@ function formatDuration(sec) {
   return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
-// Persistent zero-GC key-value DOM updater (keeps text selectable while animating)
+function getActiveStation() {
+  if (state.stationId === "custom") return state.customStation;
+  return GROUND_STATIONS.find(s => s.id === state.stationId) || GROUND_STATIONS[0];
+}
+
+// Persistent zero-GC key-value DOM updater
 const kvDomCache = new WeakMap();
 function renderKV(container, rows) {
   let cached = kvDomCache.get(container);
@@ -210,6 +279,16 @@ function renderKV(container, rows) {
   }
 }
 
+function setSourceTabUI(sourceMode) {
+  const isTle = sourceMode === "tle";
+  els.sourcePresetBtn.classList.toggle("active", !isTle);
+  els.sourcePresetBtn.setAttribute("aria-selected", String(!isTle));
+  els.sourceTleBtn.classList.toggle("active", isTle);
+  els.sourceTleBtn.setAttribute("aria-selected", String(isTle));
+  els.sourcePresetGroup.classList.toggle("hidden", isTle);
+  els.sourceTleGroup.classList.toggle("hidden", !isTle);
+}
+
 function setModeUI(mode) {
   state.mode = mode === "kepler" ? "kepler" : "altitudes";
   const isAlt = state.mode === "altitudes";
@@ -221,7 +300,7 @@ function setModeUI(mode) {
   els.kepInputsGroup.classList.toggle("hidden", isAlt);
 }
 
-function initPresets() {
+function initPresetsAndCatalogs() {
   els.presetList.innerHTML = PRESET_ORBITS.map(
     p => `
       <button type="button" class="preset-btn ${p.id === state.activePresetId ? "active" : ""}" data-preset="${p.id}">
@@ -236,9 +315,44 @@ function initPresets() {
     if (!btn) return;
     const preset = PRESET_ORBITS.find(p => p.id === btn.dataset.preset);
     if (!preset) return;
+    state.sourceMode = "preset";
+    state.activeTleRaw = "";
     applyPreset(preset);
     syncUrlWithState();
   });
+
+  // Live TLE select
+  els.liveTleSelect.innerHTML = LIVE_TLE_SATELLITES.map(
+    s => `<option value="${s.catnr}">${s.name}</option>`
+  ).join("");
+  const defaultTleSat = LIVE_TLE_SATELLITES[0];
+  els.tleTextarea.value = `${defaultTleSat.name}\n${defaultTleSat.line1}\n${defaultTleSat.line2}`;
+
+  // Ground stations select
+  refreshStationSelectOptions();
+}
+
+function refreshStationSelectOptions() {
+  const customLabel = `📍 自定义测站 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
+    state.customStation.latDeg >= 0 ? "N" : "S"
+  }, ${fmt(Math.abs(state.customStation.lonDeg), 2)}°${state.customStation.lonDeg >= 0 ? "E" : "W"})`;
+
+  els.stationSelect.innerHTML =
+    GROUND_STATIONS.map(
+      s =>
+        `<option value="${s.id}" ${s.id === state.stationId ? "selected" : ""}>${s.name} (${s.latDeg.toFixed(
+          1
+        )}°N, ${s.lonDeg.toFixed(1)}°E)</option>`
+    ).join("") +
+    `<option value="custom" ${state.stationId === "custom" ? "selected" : ""}>${customLabel}</option>`;
+}
+
+function detachManualModeFromTle() {
+  if (state.sourceMode === "tle") {
+    state.sourceMode = "preset";
+    state.activeTleRaw = "";
+  }
+  highlightActivePreset("");
 }
 
 function highlightActivePreset(presetId) {
@@ -258,12 +372,76 @@ function applyPreset(preset) {
   state.argPerigeeDeg = preset.argPerigeeDeg;
   state.trueAnomalyDeg = preset.trueAnomalyDeg;
   state.targetAltKm = preset.targetAltKm;
+  state.epochUtcMs = Date.now();
   state.simElapsedSec = 0;
 
   els.presetDesc.textContent = preset.description;
 
-  recomputeAll();
+  recomputeAll({ commitValues: true, recomputePasses: true });
   syncInputsFromState();
+}
+
+async function fetchLiveTleByCatnr(catnr) {
+  els.tleStatusOutput.classList.remove("hidden");
+  els.tleStatusOutput.textContent = `正在通过 Cloudflare Edge 请求 NORAD ${catnr} 最新星历…`;
+  try {
+    const resp = await fetch(`/api/tle?catnr=${encodeURIComponent(catnr)}`);
+    const data = await resp.json();
+    if (!data.ok) throw new Error(data.error || "获取 TLE 失败");
+
+    const rawTle = `${data.name}\n${data.line1}\n${data.line2}`;
+    els.tleTextarea.value = rawTle;
+    els.customCatnrInput.value = String(data.catnr);
+    applyTleFromTextarea(
+      data.source === "celestrak-live"
+        ? `CelesTrak 实时星历 (${data.colo}${data.cacheHit ? " · 边缘缓存命中" : ""})`
+        : "内置参考星历兜底（上游离线）"
+    );
+  } catch (err) {
+    // Offline static fallback if local file mode without API
+    const localSat = LIVE_TLE_SATELLITES.find(s => s.catnr === Number(catnr));
+    if (localSat) {
+      els.tleTextarea.value = `${localSat.name}\n${localSat.line1}\n${localSat.line2}`;
+      applyTleFromTextarea("本地内置参考星历");
+    } else {
+      els.tleStatusOutput.textContent = `拉取失败：${err.message}`;
+    }
+  }
+}
+
+function applyTleFromTextarea(sourceLabel = "手动输入 TLE") {
+  els.tleStatusOutput.classList.remove("hidden");
+  try {
+    state.epochUtcMs = Date.now();
+    state.simElapsedSec = 0;
+    const nowDate = new Date(state.epochUtcMs);
+    const prop = propagateTLEToState(els.tleTextarea.value, nowDate);
+
+    state.sourceMode = "tle";
+    state.activeTleRaw = els.tleTextarea.value;
+    state.activeTleName = prop.satName;
+    highlightActivePreset("");
+    setModeUI("altitudes");
+
+    state.perigeeAltKm = prop.elements.perigeeAltKm;
+    state.apogeeAltKm = prop.elements.apogeeAltKm;
+    state.semiMajorAxisKm = prop.elements.semiMajorAxisKm;
+    state.eccentricity = prop.elements.eccentricity;
+    state.inclinationDeg = prop.elements.inclinationDeg;
+    state.raanDeg = prop.elements.raanDeg;
+    state.argPerigeeDeg = prop.elements.argPerigeeDeg;
+    state.trueAnomalyDeg = prop.elements.trueAnomalyDeg;
+
+    recomputeAll({ commitValues: true, recomputePasses: true, overrideStateVec: prop });
+    syncInputsFromState();
+
+    els.tleStatusOutput.textContent =
+      `[SGP4 已锁定: ${prop.satName}] 来源: ${sourceLabel} | ` +
+      `根数历元: ${prop.epochIso.slice(0, 16).replace("T", " ")} UTC | ` +
+      `密切高度: ${fmt(prop.elements.perigeeAltKm, 1)} × ${fmt(prop.elements.apogeeAltKm, 1)} km`;
+  } catch (err) {
+    els.tleStatusOutput.textContent = `TLE 解析失败：${err.message}`;
+  }
 }
 
 function syncInputsFromState() {
@@ -307,23 +485,25 @@ function syncInputsFromState() {
   }
   els.trueAnomalyRange.value = state.trueAnomalyDeg;
 
+  if (document.activeElement !== els.minElevation) {
+    els.minElevation.value = Math.round(state.minElevationDeg);
+  }
+  els.minElevationRange.value = state.minElevationDeg;
+
   if (document.activeElement !== els.targetAlt) {
     els.targetAlt.value = Math.round(state.targetAltKm);
   }
   els.targetAltRange.value = valueToLogSlider(state.targetAltKm, ALT_LOG_MIN, ALT_LOG_MAX);
 }
 
-/**
- * Bind linear number + range inputs without truncating user typing mid-keystroke.
- */
-function bindLinearInput(numEl, rangeEl, key, { min = 0, max = 360, digits = 1 } = {}) {
+function bindLinearInput(numEl, rangeEl, key, { min = 0, max = 360, digits = 1, recomputePasses = false, detachTle = true } = {}) {
   rangeEl.addEventListener("input", e => {
     const parsed = Number(e.target.value);
     if (!Number.isFinite(parsed)) return;
-    highlightActivePreset("");
+    if (detachTle) detachManualModeFromTle();
     state[key] = parsed;
     numEl.value = digits === 0 ? Math.round(parsed) : fmt(parsed, digits);
-    recomputeAll({ commitValues: true });
+    recomputeAll({ commitValues: true, recomputePasses });
   });
 
   rangeEl.addEventListener("change", () => syncUrlWithState());
@@ -333,10 +513,10 @@ function bindLinearInput(numEl, rangeEl, key, { min = 0, max = 360, digits = 1 }
     if (raw === "" || raw === "-" || raw === ".") return;
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed < min || parsed > max) return;
-    highlightActivePreset("");
+    if (detachTle) detachManualModeFromTle();
     state[key] = parsed;
     rangeEl.value = parsed;
-    recomputeAll({ commitValues: false });
+    recomputeAll({ commitValues: false, recomputePasses });
   });
 
   const commitNumber = () => {
@@ -344,7 +524,7 @@ function bindLinearInput(numEl, rangeEl, key, { min = 0, max = 360, digits = 1 }
     if (Number.isFinite(parsed)) {
       state[key] = Math.min(max, Math.max(min, parsed));
     }
-    recomputeAll({ commitValues: true });
+    recomputeAll({ commitValues: true, recomputePasses: true });
     syncInputsFromState();
     syncUrlWithState();
   };
@@ -352,34 +532,34 @@ function bindLinearInput(numEl, rangeEl, key, { min = 0, max = 360, digits = 1 }
   numEl.addEventListener("blur", commitNumber);
 }
 
-/**
- * Bind logarithmic slider [0..1000] + direct numeric input [minVal..maxVal].
- */
-function bindLogInput(numEl, rangeEl, key, { minVal, maxVal, hardMin = 80, digits = 0 }) {
+function bindLogInput(numEl, rangeEl, key, { minVal, maxVal, hardMin = 80, digits = 0, detachTle = true }) {
   rangeEl.addEventListener("input", e => {
     const val = logSliderToValue(e.target.value, minVal, maxVal);
-    highlightActivePreset("");
+    if (detachTle) detachManualModeFromTle();
     state[key] = digits === 0 ? Math.round(val) : Number(val.toFixed(digits));
     if (key === "perigeeAltKm" && state.perigeeAltKm > state.apogeeAltKm) {
       state.apogeeAltKm = state.perigeeAltKm;
     } else if (key === "apogeeAltKm" && state.apogeeAltKm < state.perigeeAltKm) {
       state.perigeeAltKm = state.apogeeAltKm;
     }
-    recomputeAll({ commitValues: true });
+    recomputeAll({ commitValues: true, recomputePasses: false });
     syncInputsFromState();
   });
 
-  rangeEl.addEventListener("change", () => syncUrlWithState());
+  rangeEl.addEventListener("change", () => {
+    recomputePassesAndRender();
+    syncUrlWithState();
+  });
 
   numEl.addEventListener("input", e => {
     const raw = e.target.value.trim();
     if (raw === "") return;
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed < hardMin || parsed > maxVal) return;
-    highlightActivePreset("");
+    if (detachTle) detachManualModeFromTle();
     state[key] = parsed;
     rangeEl.value = valueToLogSlider(parsed, minVal, maxVal);
-    recomputeAll({ commitValues: false });
+    recomputeAll({ commitValues: false, recomputePasses: false });
   });
 
   const commitNumber = () => {
@@ -387,7 +567,7 @@ function bindLogInput(numEl, rangeEl, key, { minVal, maxVal, hardMin = 80, digit
     if (Number.isFinite(parsed)) {
       state[key] = Math.min(maxVal, Math.max(hardMin, parsed));
     }
-    recomputeAll({ commitValues: true });
+    recomputeAll({ commitValues: true, recomputePasses: true });
     syncInputsFromState();
     syncUrlWithState();
   };
@@ -415,27 +595,21 @@ function buildShareUrl() {
   p.set("argp", fmt(state.argPerigeeDeg, 1));
   p.set("nu", fmt(state.trueAnomalyDeg, 1));
   p.set("target", String(Math.round(state.targetAltKm)));
+  p.set("el", String(Math.round(state.minElevationDeg)));
   return url.toString();
 }
 
 function syncUrlWithState() {
   try {
-    const nextUrl = buildShareUrl();
-    window.history.replaceState(null, "", nextUrl);
+    window.history.replaceState(null, "", buildShareUrl());
   } catch {
-    // Ignore history errors in restricted sandboxes
+    // Ignore history errors in restricted contexts
   }
 }
 
 function loadStateFromUrl() {
   const p = new URLSearchParams(window.location.search);
-  if (
-    !p.has("hp") &&
-    !p.has("ha") &&
-    !p.has("a") &&
-    !p.has("inc") &&
-    !p.has("preset")
-  ) {
+  if (!p.has("hp") && !p.has("ha") && !p.has("a") && !p.has("inc") && !p.has("preset")) {
     return false;
   }
 
@@ -448,8 +622,7 @@ function loadStateFromUrl() {
   }
 
   highlightActivePreset("");
-  const mode = p.get("mode") === "kepler" ? "kepler" : "altitudes";
-  setModeUI(mode);
+  setModeUI(p.get("mode") === "kepler" ? "kepler" : "altitudes");
 
   const readNum = (key, fallback) => {
     if (!p.has(key)) return fallback;
@@ -466,9 +639,10 @@ function loadStateFromUrl() {
   state.argPerigeeDeg = readNum("argp", state.argPerigeeDeg);
   state.trueAnomalyDeg = readNum("nu", state.trueAnomalyDeg);
   state.targetAltKm = readNum("target", state.targetAltKm);
+  state.minElevationDeg = readNum("el", state.minElevationDeg);
 
   els.presetDesc.textContent = "当前展示来自 URL 分享链接的自定义轨道参数。";
-  recomputeAll({ commitValues: true });
+  recomputeAll({ commitValues: true, recomputePasses: true });
   syncInputsFromState();
   return true;
 }
@@ -490,6 +664,35 @@ async function copyShareUrl() {
 }
 
 function setupControls() {
+  // Source mode tabs
+  els.sourcePresetBtn.addEventListener("click", () => setSourceTabUI("preset"));
+  els.sourceTleBtn.addEventListener("click", () => setSourceTabUI("tle"));
+
+  els.liveTleSelect.addEventListener("change", e => {
+    const catnr = Number(e.target.value);
+    els.customCatnrInput.value = String(catnr);
+    fetchLiveTleByCatnr(catnr);
+  });
+  els.fetchLiveTleBtn.addEventListener("click", () => {
+    fetchLiveTleByCatnr(Number(els.liveTleSelect.value));
+  });
+  els.fetchCatnrBtn.addEventListener("click", () => {
+    const catnr = Number(els.customCatnrInput.value);
+    if (catnr > 0) fetchLiveTleByCatnr(catnr);
+  });
+  els.applyTleBtn.addEventListener("click", () => applyTleFromTextarea("自定义粘贴 TLE"));
+
+  // Sync UTC button
+  els.syncNowBtn.addEventListener("click", () => {
+    state.epochUtcMs = Date.now();
+    state.simElapsedSec = 0;
+    if (state.sourceMode === "tle" && state.activeTleRaw) {
+      applyTleFromTextarea("当前 UTC 实时重同步");
+    } else {
+      recomputeAll({ commitValues: false, recomputePasses: true });
+    }
+  });
+
   bindLogInput(els.perigeeAlt, els.perigeeAltRange, "perigeeAltKm", {
     minVal: ALT_LOG_MIN,
     maxVal: ALT_LOG_MAX,
@@ -533,24 +736,39 @@ function setupControls() {
     max: 360,
     digits: 1
   });
+  bindLinearInput(els.minElevation, els.minElevationRange, "minElevationDeg", {
+    min: 0,
+    max: 45,
+    digits: 0,
+    recomputePasses: true,
+    detachTle: false
+  });
   bindLogInput(els.targetAlt, els.targetAltRange, "targetAltKm", {
     minVal: ALT_LOG_MIN,
     maxVal: ALT_LOG_MAX,
     hardMin: 100,
-    digits: 0
+    digits: 0,
+    detachTle: false
   });
+
+  els.stationSelect.addEventListener("change", e => {
+    state.stationId = e.target.value;
+    recomputePassesAndRender();
+    updateTelemetryUI(state.orbitResult);
+  });
+  els.refreshPassesBtn.addEventListener("click", () => recomputePassesAndRender());
 
   els.modeAltBtn.addEventListener("click", () => {
     setModeUI("altitudes");
     syncInputsFromState();
-    recomputeAll();
+    recomputeAll({ commitValues: true, recomputePasses: false });
     syncUrlWithState();
   });
 
   els.modeKepBtn.addEventListener("click", () => {
     setModeUI("kepler");
     syncInputsFromState();
-    recomputeAll();
+    recomputeAll({ commitValues: true, recomputePasses: false });
     syncUrlWithState();
   });
 
@@ -640,7 +858,7 @@ function setupControls() {
     }
   });
 
-  // 2D Ground Track Interactive Hover Inspection
+  // 2D Ground Track Interactive Hover + Click-to-Set-Ground-Station
   const gCanvas = els.groundTrackCanvas;
   gCanvas.addEventListener("pointermove", e => {
     if (!state.groundTrack.length) return;
@@ -670,7 +888,7 @@ function setupControls() {
         `T+${formatDuration(best.dtSec)} · ` +
         `${fmt(Math.abs(best.latDeg), 2)}°${latDir}, ${fmt(Math.abs(best.lonDeg), 2)}°${lonDir} · ` +
         `h = ${fmt(best.altKm, 1)} km`;
-      const leftPx = Math.min(Math.max(8, best.px + 12), Math.max(8, W - 265));
+      const leftPx = Math.min(Math.max(8, best.px + 12), Math.max(8, W - 270));
       const topPx = best.py > 52 ? best.py - 36 : best.py + 14;
       els.groundTrackTooltip.style.left = `${leftPx}px`;
       els.groundTrackTooltip.style.top = `${topPx}px`;
@@ -684,10 +902,116 @@ function setupControls() {
     els.groundTrackTooltip.classList.add("hidden");
   });
 
+  gCanvas.addEventListener("click", e => {
+    const rect = gCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const W = rect.width || 720;
+    const H = rect.height || 440;
+    const lonDeg = (mx / W) * 360 - 180;
+    const latDeg = 90 - (my / H) * 180;
+    state.customStation = {
+      id: "custom",
+      name: "地图选点测控站",
+      latDeg: Math.max(-89.5, Math.min(89.5, latDeg)),
+      lonDeg: Math.max(-180, Math.min(180, lonDeg)),
+      altKm: 0.05
+    };
+    state.stationId = "custom";
+    refreshStationSelectOptions();
+    recomputePassesAndRender();
+    updateTelemetryUI(state.orbitResult);
+  });
+
+  // 1-Orbit Profile Chart Hover
+  const pCanvas = els.orbitProfileCanvas;
+  pCanvas.addEventListener("pointermove", e => {
+    const samples = state.orbitProfile.samples;
+    if (!samples.length) return;
+    const rect = pCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const padL = 48;
+    const padR = 48;
+    const plotW = Math.max(60, rect.width - padL - padR);
+    const frac = Math.max(0, Math.min(1, (mx - padL) / plotW));
+    const idx = Math.round(frac * (samples.length - 1));
+    const item = samples[idx];
+    state.hoverProfileSample = { ...item, frac };
+    els.profileTooltip.classList.remove("hidden");
+    els.profileTooltip.textContent =
+      `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
+      `v = ${fmt(item.speedKmS, 3)} km/s · ${item.inShadow ? "🌑 本影" : "☀ 阳照"}`;
+    const leftPx = Math.min(Math.max(8, mx + 10), Math.max(8, rect.width - 285));
+    els.profileTooltip.style.left = `${leftPx}px`;
+    els.profileTooltip.style.top = "10px";
+  });
+  pCanvas.addEventListener("pointerleave", () => {
+    state.hoverProfileSample = null;
+    els.profileTooltip.classList.add("hidden");
+  });
+
   els.edgeVerifyBtn.addEventListener("click", verifyWithEdgeApi);
 }
 
-function recomputeAll({ commitValues = true } = {}) {
+function updateEnvironmentAtSimTime(res) {
+  const simUtcMs = getSimUtcMs();
+  state.gmstRad = computeGMST(simUtcMs);
+  state.sunInfo = computeSunPositionECI(simUtcMs, state.gmstRad);
+  res.instantaneous.subSatellite = eciToSubsatellitePoint(res.instantaneous.rEciKm, state.gmstRad);
+  state.shadowInfo = evaluateSolarEclipse(res.instantaneous.rEciKm, state.sunInfo.rSunEciKm);
+  state.stationLook = computeTopocentricLookAngles(
+    res.instantaneous.rEciKm,
+    state.gmstRad,
+    getActiveStation(),
+    state.minElevationDeg
+  );
+}
+
+function recomputePassesAndRender() {
+  if (!state.orbitResult) return;
+  const station = getActiveStation();
+  state.passes = predictGroundPasses(state.orbitResult, station, {
+    startUtcMs: getSimUtcMs(),
+    hours: 24,
+    minElevationDeg: state.minElevationDeg,
+    maxPasses: 10
+  });
+  renderPassTable(station);
+}
+
+function renderPassTable(station) {
+  setTextIfChanged(
+    els.passStationSubtitle,
+    `测站：${station.name} (${fmt(station.latDeg, 2)}°, ${fmt(station.lonDeg, 2)}°) · 仰角门限 ≥ ${Math.round(
+      state.minElevationDeg
+    )}°`
+  );
+
+  if (!state.passes.length) {
+    const currentlyUp = state.stationLook?.visible;
+    const msg = currentlyUp
+      ? "卫星相对当前测站全天持续处于通信仰角门限之上（如地球静止轨道定点覆盖）"
+      : "未来 24 小时内无满足最低仰角门限的可见过境弧段（可降低仰角门限或切换测站）";
+    els.passTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:18px 8px;">${msg}</td></tr>`;
+    return;
+  }
+
+  els.passTableBody.innerHTML = state.passes
+    .map(
+      (p, i) => `
+      <tr>
+        <td>#${i + 1}</td>
+        <td>${formatUtcTimeOnly(p.aosUtcMs)} (${Math.round(p.aosAzimuthDeg)}°)</td>
+        <td class="pass-peak">${fmt(p.maxElevationDeg, 1)}° · ${Math.round(p.minRangeKm)} km</td>
+        <td>${formatUtcTimeOnly(p.losUtcMs)} (${Math.round(p.losAzimuthDeg)}°)</td>
+        <td>${formatDuration(p.durationSec)}</td>
+      </tr>
+    `
+    )
+    .join("");
+}
+
+function recomputeAll({ commitValues = true, recomputePasses = false, overrideStateVec = null } = {}) {
   const res = calculateOrbit({
     mode: state.mode,
     perigeeAltKm: state.perigeeAltKm,
@@ -701,6 +1025,13 @@ function recomputeAll({ commitValues = true } = {}) {
     targetAltKm: state.targetAltKm
   });
 
+  if (overrideStateVec) {
+    res.instantaneous.rEciKm = overrideStateVec.rEciKm;
+    res.instantaneous.vEciKmS = overrideStateVec.vEciKmS;
+    res.instantaneous.radiusKm = Math.hypot(...overrideStateVec.rEciKm);
+    res.instantaneous.speedKmS = Math.hypot(...overrideStateVec.vEciKmS);
+  }
+
   state.orbitResult = res;
   if (commitValues) {
     state.perigeeAltKm = res.elements.perigeeAltKm;
@@ -709,14 +1040,30 @@ function recomputeAll({ commitValues = true } = {}) {
     state.eccentricity = res.elements.eccentricity;
   }
 
+  updateEnvironmentAtSimTime(res);
   state.groundTrack = sampleGroundTrack(res, 2.2, 160, state.gmstRad);
+  state.orbitProfile = sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120);
+
+  if (recomputePasses) {
+    recomputePassesAndRender();
+  }
   updateTelemetryUI(res);
 }
 
 function updateTelemetryUI(res) {
   const { elements: el, kinematics: kin, instantaneous: inst, perturbations: pert, hohmann } = res;
+  const sub = inst.subSatellite;
 
-  setTextIfChanged(els.regimeBadge, res.regime);
+  setTextIfChanged(els.utcClockBadge, `UTC ${formatUtcIsoShort(getSimUtcMs())}`);
+  setTextIfChanged(els.eclipseBadge, state.shadowInfo.label);
+  els.eclipseBadge.classList.toggle("pill-amber", !state.shadowInfo.inShadow);
+  els.eclipseBadge.classList.toggle("pill-shadow", state.shadowInfo.inShadow);
+
+  setTextIfChanged(
+    els.regimeBadge,
+    state.sourceMode === "tle" ? `🛰 SGP4 · ${state.activeTleName}` : res.regime
+  );
+
   setTextIfChanged(els.kpiPeriod, `${fmt(kin.periodMin, 2)} min`);
   setTextIfChanged(
     els.kpiPeriodSub,
@@ -729,8 +1076,8 @@ function updateTelemetryUI(res) {
     `近地点 ${fmt(kin.vPerigeeKmS, 2)} · 远地点 ${fmt(kin.vApogeeKmS, 2)} km/s`
   );
 
-  setTextIfChanged(els.kpiAlt, `${fmt(inst.altitudeKm, 1)} km`);
-  setTextIfChanged(els.kpiAltSub, `${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
+  setTextIfChanged(els.kpiAlt, `${fmt(sub.altKm, 1)} km`);
+  setTextIfChanged(els.kpiAltSub, `标称 ${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
 
   setTextIfChanged(els.kpiAe, `${fmt(el.semiMajorAxisKm, 1)} km`);
   setTextIfChanged(els.kpiAeSub, `偏心率 e = ${fmt(el.eccentricity, 5)}`);
@@ -744,18 +1091,38 @@ function updateTelemetryUI(res) {
       : `近地点进动 ω̇ = ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`
   );
 
-  setTextIfChanged(els.kpiSwath, `${fmt(inst.swathRadiusKm, 0)} km`);
-  setTextIfChanged(els.kpiSwathSub, `地心视场覆盖地球面积 ${fmt(inst.earthCoveragePercent, 2)}%`);
+  const effFootRad = computeElevationFootprintAngle(inst.radiusKm, state.minElevationDeg);
+  const effSwathKm = EARTH.R_EQ * effFootRad;
+  setTextIfChanged(els.kpiSwath, `${fmt(effSwathKm, 0)} km`);
+  setTextIfChanged(
+    els.kpiSwathSub,
+    `仰角 ≥${Math.round(state.minElevationDeg)}° · 理想视距 ${fmt(inst.swathRadiusKm, 0)} km`
+  );
 
-  const latDir = inst.subSatellite.latDeg >= 0 ? "N" : "S";
-  const lonDir = inst.subSatellite.lonDeg >= 0 ? "E" : "W";
+  const latDir = sub.latDeg >= 0 ? "N" : "S";
+  const lonDir = sub.lonDeg >= 0 ? "E" : "W";
   setTextIfChanged(
     els.subSatReadout,
-    `${fmt(Math.abs(inst.subSatellite.latDeg), 2)}°${latDir} · ${fmt(
-      Math.abs(inst.subSatellite.lonDeg),
-      2
-    )}°${lonDir}`
+    `${fmt(Math.abs(sub.latDeg), 2)}°${latDir} · ${fmt(Math.abs(sub.lonDeg), 2)}°${lonDir}`
   );
+
+  setTextIfChanged(
+    els.profileSummaryPill,
+    `真实地影 ${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈`
+  );
+
+  if (state.stationLook) {
+    const lk = state.stationLook;
+    const statusIcon = lk.visible ? "🟢 测控可见" : "⚪ 地平线/门限下";
+    setTextIfChanged(
+      els.stationLiveReadout,
+      `${statusIcon} | 方位 ${fmt(lk.azimuthDeg, 1)}° · 仰角 ${lk.elevationDeg >= 0 ? "+" : ""}${fmt(
+        lk.elevationDeg,
+        1
+      )}° · 斜距 ${fmt(lk.rangeKm, 0)} km`
+    );
+    els.stationLiveReadout.classList.toggle("visible", lk.visible);
+  }
 
   renderKV(els.dynamicsList, [
     ["近地点半径 r_p / 远地点 r_a", `${fmt(el.perigeeRadiusKm, 1)} / ${fmt(el.apogeeRadiusKm, 1)} km`],
@@ -764,17 +1131,17 @@ function updateTelemetryUI(res) {
     ["比机械能 ε", `${fmt(kin.specificEnergyKm2S2, 3)} km²/s²`],
     ["比角动量 h", `${fmt(kin.specificAngularMomentumKm2S, 1)} km²/s`],
     ["近地点第二宇宙速度 v_esc", `${fmt(kin.vEscapeAtPerigeeKmS, 3)} km/s`],
-    ["最大地影食时间估算", `≤ ${fmt(kin.eclipseMaxMin, 1)} min/圈`]
+    ["当前历元真实本影食时长", `${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈 (${state.shadowInfo.label})`]
   ]);
 
   renderKV(els.stateVectorList, [
     ["位置矢量 r_ECI [X, Y, Z]", `[${fmt(inst.rEciKm[0], 1)}, ${fmt(inst.rEciKm[1], 1)}, ${fmt(inst.rEciKm[2], 1)}] km`],
     ["速度矢量 v_ECI [Vx, Vy, Vz]", `[${fmt(inst.vEciKmS[0], 3)}, ${fmt(inst.vEciKmS[1], 3)}, ${fmt(inst.vEciKmS[2], 3)}] km/s`],
     ["地心距 |r| / 航迹角 γ", `${fmt(inst.radiusKm, 2)} km / ${fmt(inst.flightPathAngleDeg, 2)}°`],
-    ["真近点角 ν / 偏近点角 E", `${fmt(el.trueAnomalyDeg, 2)}° / ${fmt(el.eccentricAnomalyDeg, 2)}°`],
-    ["平近点角 M / 过近地点时间", `${fmt(el.meanAnomalyDeg, 2)}° / ${formatDuration(inst.timeSincePerigeeSec)}`],
-    ["星下点坐标 (Lat, Lon)", `${fmt(inst.subSatellite.latDeg, 3)}°, ${fmt(inst.subSatellite.lonDeg, 3)}°`],
-    ["地平线最大斜距", `${fmt(inst.slantRangeHorizonKm, 1)} km`]
+    ["WGS-84 大地纬度 / 经度", `${fmt(sub.latDeg, 3)}°, ${fmt(sub.lonDeg, 3)}°`],
+    ["地心球面纬度 (扁率对比)", `${fmt(sub.geocentricLatDeg, 3)}° (Δ=${fmt(sub.latDeg - sub.geocentricLatDeg, 3)}°)`],
+    ["WGS-84 椭球高度 / 球面高", `${fmt(sub.altKm, 2)} km / ${fmt(sub.sphericalAltKm, 2)} km`],
+    ["太阳直射点 (Subsolar)", `${fmt(state.sunInfo.subsolarLatDeg, 2)}°, ${fmt(state.sunInfo.subsolarLonDeg, 2)}°`]
   ]);
 
   renderKV(els.perturbationHohmannList, [
@@ -788,7 +1155,7 @@ function updateTelemetryUI(res) {
   ]);
 }
 
-// 3D Projection Helper (units: x,y,z,camDistKm in km; scale in px/km)
+// 3D Projection Helper
 function project3D([x, y, z], cam, width, height, scale, camDistKm) {
   const cy = Math.cos(cam.yaw);
   const sy = Math.sin(cam.yaw);
@@ -822,7 +1189,6 @@ function draw3DScene() {
   const camDistKm = maxExtentKm * 4.2;
   const cam = state.camera;
 
-  // Starfield subtle dots (deterministic)
   ctx.fillStyle = "rgba(200, 225, 255, 0.34)";
   for (let i = 0; i < 52; i++) {
     const sx = (i * 173 + 29) % W;
@@ -834,7 +1200,6 @@ function draw3DScene() {
   const raanRad = el.raanDeg * DEG2RAD;
   const argpRad = el.argPerigeeDeg * DEG2RAD;
 
-  // Sample full orbit 3D points
   const orbitPts = [];
   const N = 180;
   for (let i = 0; i <= N; i++) {
@@ -850,7 +1215,6 @@ function draw3DScene() {
     orbitPts.push({ rEci, proj: project3D(rEci, cam, W, H, baseScale, camDistKm) });
   }
 
-  // Sample equatorial reference ring
   const eqRingR = Math.min(maxExtentKm * 0.92, Math.max(EARTH.R_EQ * 1.28, el.semiMajorAxisKm * 0.88));
   const eqPts = [];
   const NEQ = 96;
@@ -859,7 +1223,7 @@ function draw3DScene() {
     eqPts.push(project3D([eqRingR * Math.cos(th), eqRingR * Math.sin(th), 0], cam, W, H, baseScale, camDistKm));
   }
 
-  // 1) Draw BACK half of equatorial ring & orbit BEFORE Earth
+  // 1) Back half
   ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
   ctx.setLineDash([4, 5]);
   ctx.lineWidth = 1.1;
@@ -886,12 +1250,11 @@ function draw3DScene() {
   }
   ctx.stroke();
 
-  // 2) Draw Earth Sphere
+  // 2) Earth Sphere with dynamic solar illumination direction
   const center = project3D([0, 0, 0], cam, W, H, baseScale, camDistKm);
   const ratio = Math.min(0.85, EARTH.R_EQ / camDistKm);
   const earthRadiusPx = Math.max(8, (EARTH.R_EQ * baseScale) / Math.sqrt(1 - ratio * ratio));
 
-  // Atmosphere glow
   const glow = ctx.createRadialGradient(
     center.px,
     center.py,
@@ -907,24 +1270,33 @@ function draw3DScene() {
   ctx.arc(center.px, center.py, earthRadiusPx * 1.28, 0, Math.PI * 2);
   ctx.fill();
 
-  // Shaded Earth globe
+  const sunTip = project3D(
+    state.sunInfo.uSunEci.map(u => u * EARTH.R_EQ),
+    cam,
+    W,
+    H,
+    baseScale,
+    camDistKm
+  );
+  const sunDx = Math.max(-0.55, Math.min(0.55, (sunTip.px - center.px) / (earthRadiusPx || 1)));
+  const sunDy = Math.max(-0.55, Math.min(0.55, (sunTip.py - center.py) / (earthRadiusPx || 1)));
+
   const globeGrad = ctx.createRadialGradient(
-    center.px - earthRadiusPx * 0.32,
-    center.py - earthRadiusPx * 0.32,
+    center.px + earthRadiusPx * sunDx * 0.65,
+    center.py + earthRadiusPx * sunDy * 0.65,
     earthRadiusPx * 0.08,
     center.px,
     center.py,
     earthRadiusPx
   );
   globeGrad.addColorStop(0, "#2563eb");
-  globeGrad.addColorStop(0.55, "#0f2c67");
-  globeGrad.addColorStop(1, "#050d24");
+  globeGrad.addColorStop(0.58, "#0f2c67");
+  globeGrad.addColorStop(1, "#040a1d");
   ctx.fillStyle = globeGrad;
   ctx.beginPath();
   ctx.arc(center.px, center.py, earthRadiusPx, 0, Math.PI * 2);
   ctx.fill();
 
-  // Earth graticule & continents clipped cleanly to Earth disk
   if (earthRadiusPx > 14) {
     ctx.save();
     ctx.beginPath();
@@ -985,7 +1357,6 @@ function draw3DScene() {
       ctx.stroke();
     }
 
-    ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
     ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
     ctx.lineWidth = 1.15;
     for (const poly of CONTINENTS) {
@@ -1022,7 +1393,6 @@ function draw3DScene() {
   ctx.arc(center.px, center.py, earthRadiusPx, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Polar axis N
   const northPoleSurface = project3D([0, 0, EARTH.R_EQ], cam, W, H, baseScale, camDistKm);
   const northPoleTip = project3D([0, 0, EARTH.R_EQ * 1.35], cam, W, H, baseScale, camDistKm);
   ctx.strokeStyle = "rgba(148, 163, 184, 0.6)";
@@ -1035,7 +1405,7 @@ function draw3DScene() {
   ctx.font = "bold 11px sans-serif";
   ctx.fillText("N", northPoleTip.px + 4, northPoleTip.py - 3);
 
-  // 3) Draw FRONT half of equatorial ring & orbit AFTER Earth
+  // 3) Front half
   ctx.strokeStyle = "rgba(56, 189, 248, 0.34)";
   ctx.setLineDash([4, 5]);
   ctx.lineWidth = 1.2;
@@ -1062,7 +1432,6 @@ function draw3DScene() {
   }
   ctx.stroke();
 
-  // Comet motion trail behind satellite
   const curNuRad = el.trueAnomalyDeg * DEG2RAD;
   const TRAIL_STEPS = 24;
   for (let s = 0; s < TRAIL_STEPS; s++) {
@@ -1084,7 +1453,6 @@ function draw3DScene() {
     }
   }
 
-  // Perigee & Apogee Markers
   const perigeeState = keplerianToECI({
     aKm: el.semiMajorAxisKm,
     e: el.eccentricity,
@@ -1103,13 +1471,11 @@ function draw3DScene() {
   });
   const pProj = project3D(perigeeState.rEci, cam, W, H, baseScale, camDistKm);
   const aProj = project3D(apogeeState.rEci, cam, W, H, baseScale, camDistKm);
-
   const pOccluded = pProj.depth > 0 && Math.hypot(pProj.px - center.px, pProj.py - center.py) < earthRadiusPx;
   const aOccluded = aProj.depth > 0 && Math.hypot(aProj.px - center.px, aProj.py - center.py) < earthRadiusPx;
   if (!pOccluded) drawMarker(ctx, pProj.px, pProj.py, "#34d399", "P");
   if (!aOccluded) drawMarker(ctx, aProj.px, aProj.py, "#fb7185", "A");
 
-  // Current Satellite Position & Velocity Vector
   const inst = state.orbitResult.instantaneous;
   const satProj = project3D(inst.rEciKm, cam, W, H, baseScale, camDistKm);
   const satOccluded =
@@ -1144,22 +1510,22 @@ function draw3DScene() {
   ctx.lineTo(vTipProj.px, vTipProj.py);
   ctx.stroke();
 
+  const satColor = state.shadowInfo.inShadow ? "#818cf8" : "#facc15";
   ctx.fillStyle = satOccluded ? "rgba(250, 204, 21, 0.14)" : "rgba(250, 204, 21, 0.34)";
   ctx.beginPath();
   ctx.arc(satProj.px, satProj.py, 11, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = satOccluded ? "rgba(250, 204, 21, 0.5)" : "#facc15";
+  ctx.fillStyle = satOccluded ? "rgba(250, 204, 21, 0.5)" : satColor;
   ctx.beginPath();
   ctx.arc(satProj.px, satProj.py, 5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Top-left live simulation HUD
   const effWarp = getEffectiveTimeWarp();
   ctx.fillStyle = "rgba(186, 230, 253, 0.88)";
   ctx.font = "11px 'JetBrains Mono', Consolas, monospace";
   ctx.fillText(
-    `仿真时钟 +${formatDuration(state.simElapsedSec)} · 演化速率 ${Math.round(effWarp)}×`,
+    `仿真时钟 +${formatDuration(state.simElapsedSec)} · 速率 ${Math.round(effWarp)}× · ${state.shadowInfo.label}`,
     12,
     20
   );
@@ -1180,15 +1546,46 @@ function lonLatToXY(lonDeg, latDeg, W, H) {
   return [x, y];
 }
 
+function drawSphericalCircleOnMap(ctx, lat0Rad, lon0Rad, centralAngleRad, W, H, strokeStyle, lineWidth = 1.5, dashed = false) {
+  if (centralAngleRad <= 0.002) return;
+  ctx.save();
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  if (dashed) ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  let prevFootLon = null;
+  for (let b = 0; b <= 120; b++) {
+    const brg = (b / 120) * 2 * Math.PI;
+    const sinLat =
+      Math.sin(lat0Rad) * Math.cos(centralAngleRad) +
+      Math.cos(lat0Rad) * Math.sin(centralAngleRad) * Math.cos(brg);
+    const lat = Math.asin(Math.max(-1, Math.min(1, sinLat)));
+    const yLon = Math.sin(brg) * Math.sin(centralAngleRad) * Math.cos(lat0Rad);
+    const xLon = Math.cos(centralAngleRad) - Math.sin(lat0Rad) * Math.sin(lat);
+    let lonDeg = (lon0Rad + Math.atan2(yLon, xLon)) * RAD2DEG;
+    lonDeg = ((lonDeg + 180) % 360 + 360) % 360 - 180;
+
+    const [fx, fy] = lonLatToXY(lonDeg, lat * RAD2DEG, W, H);
+    if (b === 0 || (prevFootLon !== null && Math.abs(lonDeg - prevFootLon) > 160)) {
+      ctx.moveTo(fx, fy);
+    } else {
+      ctx.lineTo(fx, fy);
+    }
+    prevFootLon = lonDeg;
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawGroundTrackMap() {
   const { ctx, W, H } = prepareHiDPICanvas(els.groundTrackCanvas);
   ctx.clearRect(0, 0, W, H);
 
   // Ocean background
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#071228");
-  bg.addColorStop(0.5, "#0a1936");
-  bg.addColorStop(1, "#071228");
+  bg.addColorStop(0, "#081530");
+  bg.addColorStop(0.5, "#0d2147");
+  bg.addColorStop(1, "#081530");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
@@ -1210,15 +1607,8 @@ function drawGroundTrackMap() {
     ctx.stroke();
   }
 
-  // Equator highlight
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.34)";
-  ctx.beginPath();
-  ctx.moveTo(0, H / 2);
-  ctx.lineTo(W, H / 2);
-  ctx.stroke();
-
   // Continents
-  ctx.fillStyle = "rgba(30, 58, 95, 0.58)";
+  ctx.fillStyle = "rgba(30, 64, 104, 0.62)";
   ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
   ctx.lineWidth = 1.1;
   for (const poly of CONTINENTS) {
@@ -1233,9 +1623,57 @@ function drawGroundTrackMap() {
     ctx.stroke();
   }
 
+  // Day/Night Solar Terminator Overlay + Subsolar Point
+  if (state.sunInfo) {
+    const { curve, darkPoleLat } = computeTerminatorCurve(
+      state.sunInfo.subsolarLatDeg,
+      state.sunInfo.subsolarLonDeg,
+      3
+    );
+    const [, darkPoleY] = lonLatToXY(0, darkPoleLat, W, H);
+    ctx.fillStyle = "rgba(3, 6, 18, 0.48)";
+    ctx.beginPath();
+    curve.forEach(([lon, lat], idx) => {
+      const [x, y] = lonLatToXY(lon, lat, W, H);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(W, darkPoleY);
+    ctx.lineTo(0, darkPoleY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(129, 140, 248, 0.48)";
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    curve.forEach(([lon, lat], idx) => {
+      const [x, y] = lonLatToXY(lon, lat, W, H);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Subsolar marker ☀
+    const [sunX, sunY] = lonLatToXY(state.sunInfo.subsolarLonDeg, state.sunInfo.subsolarLatDeg, W, H);
+    ctx.fillStyle = "rgba(250, 204, 21, 0.25)";
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fde047";
+    ctx.font = "11px sans-serif";
+    ctx.fillText("☀", sunX - 5, sunY + 4);
+  }
+
+  // Equator highlight
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
+  ctx.beginPath();
+  ctx.moveTo(0, H / 2);
+  ctx.lineTo(W, H / 2);
+  ctx.stroke();
+
   if (!state.orbitResult || state.groundTrack.length === 0) return;
 
-  // Ground track path (split across anti-meridian jumps)
+  // Ground track path
   ctx.strokeStyle = "#a78bfa";
   ctx.lineWidth = 2.0;
   ctx.beginPath();
@@ -1255,7 +1693,6 @@ function drawGroundTrackMap() {
   }
   ctx.stroke();
 
-  // Hover inspection marker on trajectory
   if (state.hoverTrackPoint) {
     const [hx, hy] = lonLatToXY(state.hoverTrackPoint.lonDeg, state.hoverTrackPoint.latDeg, W, H);
     ctx.strokeStyle = "#38bdf8";
@@ -1269,40 +1706,50 @@ function drawGroundTrackMap() {
     ctx.fill();
   }
 
-  // Instantaneous sub-satellite point & visibility footprint
+  // Instantaneous sub-satellite footprints (0 deg horizon dashed + minElevation solid)
   const inst = state.orbitResult.instantaneous;
-  const sub = eciToSubsatellitePoint(inst.rEciKm, state.gmstRad);
-  const centralAngleRad = Math.acos(Math.min(1, Math.max(-1, EARTH.R_EQ / inst.radiusKm)));
-
+  const sub = inst.subSatellite;
   const lat0 = sub.latDeg * DEG2RAD;
   const lon0 = sub.lonDeg * DEG2RAD;
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  let prevFootLon = null;
-  for (let b = 0; b <= 120; b++) {
-    const brg = (b / 120) * 2 * Math.PI;
-    const sinLat =
-      Math.sin(lat0) * Math.cos(centralAngleRad) +
-      Math.cos(lat0) * Math.sin(centralAngleRad) * Math.cos(brg);
-    const lat = Math.asin(Math.max(-1, Math.min(1, sinLat)));
-    const yLon = Math.sin(brg) * Math.sin(centralAngleRad) * Math.cos(lat0);
-    const xLon = Math.cos(centralAngleRad) - Math.sin(lat0) * Math.sin(lat);
-    let lonDeg = (lon0 + Math.atan2(yLon, xLon)) * RAD2DEG;
-    lonDeg = ((lonDeg + 180) % 360 + 360) % 360 - 180;
+  const horizonAngle = computeElevationFootprintAngle(inst.radiusKm, 0);
+  const maskedAngle = computeElevationFootprintAngle(inst.radiusKm, state.minElevationDeg);
 
-    const [fx, fy] = lonLatToXY(lonDeg, lat * RAD2DEG, W, H);
-    if (b === 0 || (prevFootLon !== null && Math.abs(lonDeg - prevFootLon) > 160)) {
-      ctx.moveTo(fx, fy);
-    } else {
-      ctx.lineTo(fx, fy);
-    }
-    prevFootLon = lonDeg;
+  if (state.minElevationDeg > 0.5) {
+    drawSphericalCircleOnMap(ctx, lat0, lon0, horizonAngle, W, H, "rgba(56, 189, 248, 0.34)", 1.1, true);
   }
+  drawSphericalCircleOnMap(ctx, lat0, lon0, maskedAngle, W, H, "rgba(56, 189, 248, 0.88)", 1.6, false);
+
+  // Active Ground Station beacon & LOS communication link
+  const station = getActiveStation();
+  const [stX, stY] = lonLatToXY(station.lonDeg, station.latDeg, W, H);
+  const [sx, sy] = lonLatToXY(sub.lonDeg, sub.latDeg, W, H);
+
+  if (state.stationLook?.visible && Math.abs(station.lonDeg - sub.lonDeg) < 165) {
+    ctx.save();
+    ctx.strokeStyle = "#34d399";
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(stX, stY);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = "#34d399";
+  ctx.beginPath();
+  ctx.arc(stX, stY, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(52, 211, 153, 0.65)";
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(stX, stY, 8.5, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.fillStyle = "#a7f3d0";
+  ctx.font = "10px 'JetBrains Mono', sans-serif";
+  ctx.fillText(station.name.slice(0, 5), Math.min(W - 56, stX + 9), Math.max(12, stY - 4));
 
   // Current satellite ground marker
-  const [sx, sy] = lonLatToXY(sub.lonDeg, sub.latDeg, W, H);
   ctx.fillStyle = "rgba(250, 204, 21, 0.28)";
   ctx.beginPath();
   ctx.arc(sx, sy, 11, 0, Math.PI * 2);
@@ -1313,12 +1760,126 @@ function drawGroundTrackMap() {
   ctx.arc(sx, sy, 4.6, 0, Math.PI * 2);
   ctx.fill();
 
-  // Coordinate labels on map corners
   ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
   ctx.font = "11px 'JetBrains Mono', Consolas, monospace";
   ctx.fillText("180°W", 8, H - 8);
   ctx.fillText("0°", W / 2 + 4, H - 8);
   ctx.fillText("180°E", W - 44, H - 8);
+}
+
+function drawOrbitProfileChart() {
+  const { ctx, W, H } = prepareHiDPICanvas(els.orbitProfileCanvas, 680 / 210);
+  ctx.clearRect(0, 0, W, H);
+
+  const samples = state.orbitProfile.samples;
+  if (!samples.length || !state.orbitResult) return;
+
+  const padL = 48;
+  const padR = 48;
+  const padT = 18;
+  const padB = 26;
+  const plotW = Math.max(60, W - padL - padR);
+  const plotH = Math.max(50, H - padT - padB);
+
+  let minAlt = Infinity;
+  let maxAlt = -Infinity;
+  let minSpd = Infinity;
+  let maxSpd = -Infinity;
+  for (const s of samples) {
+    if (s.altKm < minAlt) minAlt = s.altKm;
+    if (s.altKm > maxAlt) maxAlt = s.altKm;
+    if (s.speedKmS < minSpd) minSpd = s.speedKmS;
+    if (s.speedKmS > maxSpd) maxSpd = s.speedKmS;
+  }
+  const altSpan = Math.max(20, maxAlt - minAlt);
+  const spdSpan = Math.max(0.08, maxSpd - minSpd);
+  minAlt = Math.max(0, minAlt - altSpan * 0.1);
+  maxAlt += altSpan * 0.1;
+  minSpd = Math.max(0, minSpd - spdSpan * 0.12);
+  maxSpd += spdSpan * 0.12;
+
+  // Shade eclipse intervals
+  ctx.fillStyle = "rgba(79, 70, 229, 0.22)";
+  for (let i = 0; i < samples.length - 1; i++) {
+    if (samples[i].inShadow) {
+      const x0 = padL + (i / (samples.length - 1)) * plotW;
+      const x1 = padL + ((i + 1) / (samples.length - 1)) * plotW;
+      ctx.fillRect(x0, padT, x1 - x0 + 0.6, plotH);
+    }
+  }
+
+  // Horizontal grid lines
+  ctx.strokeStyle = "rgba(94, 142, 212, 0.14)";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + (g / 3) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+  }
+
+  // Altitude curve (Cyan)
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  samples.forEach((s, idx) => {
+    const x = padL + (idx / (samples.length - 1)) * plotW;
+    const y = padT + (1 - (s.altKm - minAlt) / (maxAlt - minAlt)) * plotH;
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Speed curve (Amber)
+  ctx.strokeStyle = "#facc15";
+  ctx.lineWidth = 1.9;
+  ctx.beginPath();
+  samples.forEach((s, idx) => {
+    const x = padL + (idx / (samples.length - 1)) * plotW;
+    const y = padT + (1 - (s.speedKmS - minSpd) / (maxSpd - minSpd)) * plotH;
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Current satellite phase playhead
+  const periodSec = state.orbitResult.kinematics.periodSec || 1;
+  const curFrac = Math.max(0, Math.min(1, state.orbitResult.instantaneous.timeSincePerigeeSec / periodSec));
+  const curX = padL + curFrac * plotW;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(curX, padT);
+  ctx.lineTo(curX, padT + plotH);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (state.hoverProfileSample) {
+    const hx = padL + state.hoverProfileSample.frac * plotW;
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(hx, padT);
+    ctx.lineTo(hx, padT + plotH);
+    ctx.stroke();
+  }
+
+  // Axis labels
+  ctx.font = "10px 'JetBrains Mono', Consolas, monospace";
+  ctx.fillStyle = "#7dd3fc";
+  ctx.fillText(`${Math.round(maxAlt)}`, 6, padT + 8);
+  ctx.fillText(`${Math.round(minAlt)} km`, 4, padT + plotH);
+
+  ctx.fillStyle = "#fde047";
+  ctx.fillText(`${fmt(maxSpd, 2)}`, padL + plotW + 5, padT + 8);
+  ctx.fillText(`${fmt(minSpd, 2)} km/s`, padL + plotW + 4, padT + plotH);
+
+  ctx.fillStyle = "rgba(148, 163, 184, 0.8)";
+  ctx.fillText("近地点 t=0", padL, H - 7);
+  ctx.fillText(`远地点 T/2`, padL + plotW * 0.44, H - 7);
+  ctx.fillText(`T=${fmt(periodSec / 60, 1)}m`, padL + plotW - 52, H - 7);
 }
 
 function getEffectiveTimeWarp() {
@@ -1337,17 +1898,36 @@ function animate(nowMs) {
   if (!document.hidden && state.playing && state.orbitResult) {
     const dtSim = dtRealSec * getEffectiveTimeWarp();
     state.simElapsedSec += dtSim;
-    state.gmstRad = (state.gmstRad + EARTH.OMEGA_E * dtSim) % (2 * Math.PI);
 
-    const { meanMotionRadPerSec } = state.orbitResult.kinematics;
-    const { eccentricity, meanAnomalyDeg } = state.orbitResult.elements;
-    const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = state.orbitResult.perturbations;
+    let overrideVec = null;
+    if (state.sourceMode === "tle" && state.activeTleRaw) {
+      try {
+        const prop = propagateTLEToState(state.activeTleRaw, new Date(getSimUtcMs()));
+        state.perigeeAltKm = prop.elements.perigeeAltKm;
+        state.apogeeAltKm = prop.elements.apogeeAltKm;
+        state.semiMajorAxisKm = prop.elements.semiMajorAxisKm;
+        state.eccentricity = prop.elements.eccentricity;
+        state.inclinationDeg = prop.elements.inclinationDeg;
+        state.raanDeg = prop.elements.raanDeg;
+        state.argPerigeeDeg = prop.elements.argPerigeeDeg;
+        state.trueAnomalyDeg = prop.elements.trueAnomalyDeg;
+        overrideVec = prop;
+      } catch {
+        // Fallback to analytical Keplerian + J2 step if SGP4 date goes out of range
+      }
+    }
 
-    const Mnext = (meanAnomalyDeg * DEG2RAD + meanMotionRadPerSec * dtSim) % (2 * Math.PI);
-    const Enext = solveKepler(Mnext, eccentricity);
-    state.trueAnomalyDeg = trueFromEccentric(Enext, eccentricity) * RAD2DEG;
-    state.raanDeg = (state.raanDeg + (nodalPrecessionDegPerDay / EARTH.SOLAR_DAY) * dtSim + 360) % 360;
-    state.argPerigeeDeg = (state.argPerigeeDeg + (apsidalRotationDegPerDay / EARTH.SOLAR_DAY) * dtSim + 360) % 360;
+    if (!overrideVec) {
+      const { meanMotionRadPerSec } = state.orbitResult.kinematics;
+      const { eccentricity, meanAnomalyDeg } = state.orbitResult.elements;
+      const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = state.orbitResult.perturbations;
+
+      const Mnext = (meanAnomalyDeg * DEG2RAD + meanMotionRadPerSec * dtSim) % (2 * Math.PI);
+      const Enext = solveKepler(Mnext, eccentricity);
+      state.trueAnomalyDeg = trueFromEccentric(Enext, eccentricity) * RAD2DEG;
+      state.raanDeg = (state.raanDeg + (nodalPrecessionDegPerDay / EARTH.SOLAR_DAY) * dtSim + 360) % 360;
+      state.argPerigeeDeg = (state.argPerigeeDeg + (apsidalRotationDegPerDay / EARTH.SOLAR_DAY) * dtSim + 360) % 360;
+    }
 
     if (document.activeElement !== els.trueAnomaly) {
       els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
@@ -1366,7 +1946,13 @@ function animate(nowMs) {
       trueAnomalyDeg: state.trueAnomalyDeg,
       targetAltKm: state.targetAltKm
     });
-    res.instantaneous.subSatellite = eciToSubsatellitePoint(res.instantaneous.rEciKm, state.gmstRad);
+    if (overrideVec) {
+      res.instantaneous.rEciKm = overrideVec.rEciKm;
+      res.instantaneous.vEciKmS = overrideVec.vEciKmS;
+      res.instantaneous.radiusKm = Math.hypot(...overrideVec.rEciKm);
+      res.instantaneous.speedKmS = Math.hypot(...overrideVec.vEciKmS);
+    }
+    updateEnvironmentAtSimTime(res);
     state.orbitResult = res;
 
     if (nowMs - state.lastTrackRefreshMs > 450) {
@@ -1374,7 +1960,6 @@ function animate(nowMs) {
       state.lastTrackRefreshMs = nowMs;
     }
 
-    // Throttle DOM text telemetry updates to ~12.5 Hz (zero innerHTML churn)
     if (nowMs - state.lastTelemetryUiMs > 80) {
       updateTelemetryUI(res);
       state.lastTelemetryUiMs = nowMs;
@@ -1384,6 +1969,7 @@ function animate(nowMs) {
   if (!document.hidden) {
     draw3DScene();
     drawGroundTrackMap();
+    drawOrbitProfileChart();
   }
   requestAnimationFrame(animate);
 }
@@ -1436,7 +2022,7 @@ async function verifyWithEdgeApi() {
 }
 
 // Initialize Application
-initPresets();
+initPresetsAndCatalogs();
 setupControls();
 setupCanvasObservers();
 if (!loadStateFromUrl()) {

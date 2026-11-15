@@ -5,6 +5,9 @@
   "compatibility_date": "2026-11-13",
   "workers_dev": true,
   "preview_urls": true,
+  "build": {
+    "command": "npm run build"
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
