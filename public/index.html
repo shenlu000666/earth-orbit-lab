@@ -13,10 +13,13 @@
   <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab v3.0" />
   <meta
     property="og:description"
-    content="WebGL 真实日夜地球 · 全链路 SGP4 实时追踪 · 霍曼/电推异面变轨与阻力衰减 · 肉眼过境预报与科研双主题。"
+    content="WebGL 真实日夜地球 · 全链路 SGP4 实时追踪 · 霍曼/电推异面变轨与阻力衰减 · 多星星间链路与科研双主题。"
   />
+  <meta property="og:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <title>地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -85,6 +88,10 @@
           📤 导出与分享 ▾
         </button>
         <div id="exportDropdown" class="dropdown-menu hidden" role="menu">
+          <button type="button" id="shareCloudBtn" class="dropdown-item" role="menuitem">
+            <span>☁ 生成云端工程短链</span>
+            <small>Cloudflare KV</small>
+          </button>
           <button type="button" id="shareUrlBtn" class="dropdown-item" role="menuitem">
             <span>🔗 复制完整状态分享链接</span>
             <small>URL 参数</small>
@@ -182,8 +189,19 @@
 
           <!-- Live CelesTrak TLE / Custom SGP4 -->
           <div id="sourceTleGroup" class="input-group-stack hidden">
+            <div class="field search-field-wrap">
+              <label for="satSearchInput">全球在轨卫星模糊检索（Cloudflare KV 缓存 CelesTrak 实时库）</label>
+              <input
+                type="search"
+                id="satSearchInput"
+                class="search-input"
+                placeholder="输入中英文名或编号：天和 / 北斗 / 风云 / 星链 / ISS / 48274…"
+                autocomplete="off"
+              />
+              <div id="satSearchResults" class="search-results hidden" role="listbox" aria-label="卫星搜索候选列表"></div>
+            </div>
             <div class="field">
-              <label for="liveTleSelect">在轨航天器目录（Cloudflare 边缘缓存 CelesTrak）</label>
+              <label for="liveTleSelect">精选标杆航天器快速切换</label>
               <div class="inline-row">
                 <select id="liveTleSelect" class="select-full"></select>
                 <button type="button" id="fetchLiveTleBtn" class="btn-small active">📡 同步</button>
@@ -401,6 +419,16 @@
           </div>
 
           <div id="stationLiveReadout" class="station-readout">测站实时视线计算中…</div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>多星同屏追踪与星间链路 (ISL)</h2>
+            <button type="button" id="clearMultiSatBtn" class="btn-small">清空副星</button>
+          </div>
+          <p class="hint">勾选最多 4 颗在轨副星与当前主星同屏 SGP4 递推，实时解算三维相对距离与地球遮挡星间视线：</p>
+          <div id="multiSatList" class="multi-sat-grid"></div>
+          <div id="islReadoutBox" class="isl-readout hidden" role="status" aria-live="polite"></div>
         </section>
 
         <section class="panel-section">

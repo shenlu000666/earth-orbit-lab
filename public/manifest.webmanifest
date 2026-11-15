@@ -1,0 +1,18 @@
+{
+  "name": "地球卫星轨道计算与测控平台 · Earth Orbit Lab v3.0",
+  "short_name": "Orbit Lab",
+  "description": "WebGL 真实日夜地球、全链路 CelesTrak SGP4 递推、脉冲/电推异面变轨、多星 ISL 星间链路与地面站过境预报科研平台。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#040814",
+  "theme_color": "#050914",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

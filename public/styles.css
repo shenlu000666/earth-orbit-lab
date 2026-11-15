@@ -702,6 +702,130 @@ input[type="range"]::-moz-range-thumb {
   overflow-x: auto;
 }
 
+/* Global Satellite Fuzzy Search & Multi-Satellite ISL Grid */
+.search-field-wrap {
+  position: relative;
+}
+
+.search-input {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-bright);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--text-main);
+  font-size: 0.76rem;
+  outline: none;
+}
+
+.search-input:focus {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.search-results {
+  max-height: 190px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-bright);
+  background: var(--bg-dropdown);
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+
+.search-result-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.73rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-result-btn:hover {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.search-result-btn small {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.66rem;
+  color: var(--cyan-strong);
+  white-space: nowrap;
+}
+
+.multi-sat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.multi-sat-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.72rem;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.14s ease;
+}
+
+.multi-sat-chip:hover {
+  border-color: var(--cyan);
+}
+
+.multi-sat-chip.selected {
+  border-color: var(--emerald);
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.multi-sat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.isl-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.69rem;
+}
+
+.isl-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.isl-clear {
+  color: var(--emerald);
+}
+
+.isl-blocked {
+  color: var(--rose);
+}
+
 .station-readout {
   font-family: "JetBrains Mono", Consolas, monospace;
   font-size: 0.72rem;

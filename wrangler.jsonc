@@ -16,6 +16,17 @@
       "/api/*"
     ]
   },
+  "kv_namespaces": [
+    {
+      "binding": "ORBIT_KV",
+      "id": "75296cbda41e431988932b7d10562360"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "0 */4 * * *"
+    ]
+  },
   "observability": {
     "enabled": true,
     "traces": {

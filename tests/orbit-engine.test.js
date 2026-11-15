@@ -34,7 +34,11 @@ import {
   sampleTLEOrbitProfile,
   generateTLEEphemerisCSV
 } from "../public/tle-propagator.js";
-import { handleApiRequest } from "../shared/api-router.js";
+import {
+  handleApiRequest,
+  parseBulkTleFeed,
+  refreshSatelliteCatalogKV
+} from "../shared/api-router.js";
 
 test("Kepler solver accurately inverts M = E - e sin(E) across circular and high-e orbits", () => {
   for (const e of [0, 0.001, 0.25, 0.74, 0.92]) {
@@ -286,4 +290,116 @@ test("V3-P1: Polar Az-El Skyplot arc sampling, TCA jump alignment & twilight nak
       assert.ok(p.sunElevationAtTcaDeg <= -6.0);
     }
   }
+});
+
+test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapshots & dynamic Edge SVG OG card", async () => {
+  const kvMap = new Map();
+  const mockEnv = {
+    ORBIT_KV: {
+      async get(key, type) {
+        const raw = kvMap.get(key);
+        if (raw === undefined) return null;
+        return type === "json" ? JSON.parse(raw) : raw;
+      },
+      async put(key, value) {
+        kvMap.set(key, String(value));
+      }
+    }
+  };
+
+  const sampleFeed = [
+    "CSS (TIANHE)",
+    "1 48274U 21035A   25061.48120311  .00021540  00000+0  25120-3 0  9994",
+    "2 48274  41.4742 291.2015 0005112 318.4210  41.6184 15.60124120218946",
+    "CALSPHERE 1",
+    "1 00900U 64063C   25061.12345678  .00000210  00000+0  21000-3 0  9991",
+    "2 00900  90.1700 120.4500 0025000 180.0000 180.0000 13.74000000999991"
+  ].join("\n");
+
+  const parsed = parseBulkTleFeed(sampleFeed);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].catnr, 48274);
+  assert.equal(parsed[1].catnr, 900);
+
+  const refreshed = await refreshSatelliteCatalogKV(mockEnv, async () => new Response(sampleFeed, { status: 200 }));
+  assert.equal(refreshed.source, "celestrak-kv-merged");
+  assert.ok(refreshed.count >= 10);
+  assert.ok(kvMap.has("catalog:v1"));
+
+  // Health reports kvBound: true & version 3.0.0
+  const healthRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/health"), {
+    env: mockEnv
+  });
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.version, "3.0.0");
+  assert.equal(healthJson.kvBound, true);
+
+  // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
+  const zhSearchRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=%E5%A4%A9%E5%92%8C&limit=5"),
+    { env: mockEnv }
+  );
+  assert.equal(zhSearchRes.status, 200);
+  const zhSearchJson = await zhSearchRes.json();
+  assert.equal(zhSearchJson.ok, true);
+  assert.equal(zhSearchJson.kvHit, true);
+  assert.ok(zhSearchJson.results.some(s => s.catnr === 48274));
+
+  // Exact NORAD search ("25544") returns ISS with ready-to-propagate TLE lines
+  const noradRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=25544"),
+    { env: mockEnv }
+  );
+  const noradJson = await noradRes.json();
+  assert.equal(noradJson.results[0].catnr, 25544);
+  assert.ok(noradJson.results[0].line1.startsWith("1 25544"));
+
+  // Short-link engineering snapshot round-trip via Cloudflare KV
+  const snapshotPayload = {
+    v: 3,
+    mode: "altitudes",
+    hp: 392,
+    ha: 398,
+    inc: 41.47,
+    secondarySatIds: ["iss", "fy4b"],
+    station: { id: "custom", name: "自定义南海船站", latDeg: 18.25, lonDeg: 114.52, altKm: 0.01 }
+  };
+  const createShareRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/share", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ snapshot: snapshotPayload })
+    }),
+    { env: mockEnv }
+  );
+  assert.equal(createShareRes.status, 201);
+  const createShareJson = await createShareRes.json();
+  assert.equal(createShareJson.ok, true);
+  assert.equal(createShareJson.persistedIn, "cloudflare-kv");
+  assert.match(createShareJson.id, /^[A-Za-z0-9]{8}$/);
+
+  const loadShareRes = await handleApiRequest(
+    new Request(`https://earth-orbit-lab.pages.dev/api/share?id=${createShareJson.id}`),
+    { env: mockEnv }
+  );
+  assert.equal(loadShareRes.status, 200);
+  const loadShareJson = await loadShareRes.json();
+  assert.deepEqual(loadShareJson.snapshot, snapshotPayload);
+
+  const missingShareRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/share?id=AbCd2345"),
+    { env: mockEnv }
+  );
+  assert.equal(missingShareRes.status, 404);
+
+  // Dynamic 1200x630 Edge SVG OpenGraph card
+  const ogRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/og?hp=500&ha=1200&inc=63.4")
+  );
+  assert.equal(ogRes.status, 200);
+  assert.match(ogRes.headers.get("content-type") || "", /image\/svg\+xml/);
+  const ogSvg = await ogRes.text();
+  assert.ok(ogSvg.includes('width="1200" height="630"'));
+  assert.ok(ogSvg.includes("500 × 1200 km"));
 });
