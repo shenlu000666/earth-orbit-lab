@@ -3,6 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050914" />
+  <meta
+    name="description"
+    content="基于 WGS-84 二体与 J2 摄动动力学的地球卫星轨道计算与 3D/2D 测控可视化平台，支持经典航天轨道预设、霍曼变轨估算、星下点覆盖分析与参数一键分享。"
+  />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab" />
+  <meta
+    property="og:description"
+    content="实时解算地球卫星轨道根数、ECI 状态矢量、J2 长期进动、星下点轨迹覆盖与霍曼转移 Δv。"
+  />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <title>地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -19,18 +33,21 @@
       </div>
       <div>
         <h1>地球卫星轨道计算与可视化平台</h1>
-        <p class="subtitle">WGS-84 二体与 J₂ 摄动动力学 · 3D 轨道与星下点轨迹 · GitHub × Cloudflare 自动部署验证</p>
+        <p class="subtitle">WGS-84 二体与 J₂ 摄动动力学 · 3D 轨道与星下点轨迹 · GitHub × Cloudflare 自动部署</p>
       </div>
     </div>
     <div class="topbar-meta">
       <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
       <span id="edgeBadge" class="pill pill-emerald">Edge API 检测中…</span>
+      <button type="button" id="shareUrlBtn" class="btn-share" title="复制包含当前轨道参数的分享链接">
+        🔗 复制分享链接
+      </button>
     </div>
   </header>
 
   <main class="workspace">
     <!-- Left Column: Controls -->
-    <aside class="panel controls-panel">
+    <aside class="panel controls-panel" aria-label="轨道参数控制面板">
       <section class="panel-section">
         <div class="section-header">
           <h2>经典航天器预设轨道</h2>
@@ -43,59 +60,101 @@
       <section class="panel-section">
         <div class="section-header">
           <h2>轨道根数输入</h2>
-          <div class="segmented" role="tablist">
-            <button type="button" id="modeAltBtn" class="seg-btn active">近/远地点高度</button>
-            <button type="button" id="modeKepBtn" class="seg-btn">半长轴 / 偏心率</button>
+          <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
+            <button
+              type="button"
+              id="modeAltBtn"
+              role="tab"
+              aria-selected="true"
+              aria-controls="altInputsGroup"
+              class="seg-btn active"
+            >
+              近/远地点高度
+            </button>
+            <button
+              type="button"
+              id="modeKepBtn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="kepInputsGroup"
+              class="seg-btn"
+            >
+              半长轴 / 偏心率
+            </button>
           </div>
         </div>
 
-        <!-- Mode: Altitudes -->
-        <div id="altInputsGroup" class="input-group-stack">
+        <!-- Mode: Altitudes (Logarithmic Sliders: 100 km -> 400,000 km) -->
+        <div id="altInputsGroup" class="input-group-stack" role="tabpanel" aria-labelledby="modeAltBtn">
           <div class="field">
             <div class="field-top">
-              <label for="perigeeAlt">近地点高度 h<sub>p</sub></label>
+              <label for="perigeeAlt">近地点高度 h<sub>p</sub> <small class="scale-tag">对数精细滑块</small></label>
               <div class="num-wrap">
-                <input type="number" id="perigeeAlt" min="100" max="120000" step="1" value="408" />
+                <input type="number" id="perigeeAlt" min="80" max="400000" step="1" value="408" />
                 <span>km</span>
               </div>
             </div>
-            <input type="range" id="perigeeAltRange" min="120" max="42000" step="1" value="408" />
+            <input
+              type="range"
+              id="perigeeAltRange"
+              min="0"
+              max="1000"
+              step="1"
+              value="169"
+              aria-label="近地点高度对数调节滑块"
+            />
           </div>
 
           <div class="field">
             <div class="field-top">
-              <label for="apogeeAlt">远地点高度 h<sub>a</sub></label>
+              <label for="apogeeAlt">远地点高度 h<sub>a</sub> <small class="scale-tag">对数精细滑块</small></label>
               <div class="num-wrap">
-                <input type="number" id="apogeeAlt" min="100" max="120000" step="1" value="418" />
+                <input type="number" id="apogeeAlt" min="80" max="400000" step="1" value="418" />
                 <span>km</span>
               </div>
             </div>
-            <input type="range" id="apogeeAltRange" min="120" max="42000" step="1" value="418" />
+            <input
+              type="range"
+              id="apogeeAltRange"
+              min="0"
+              max="1000"
+              step="1"
+              value="172"
+              aria-label="远地点高度对数调节滑块"
+            />
           </div>
         </div>
 
         <!-- Mode: Kepler a & e -->
-        <div id="kepInputsGroup" class="input-group-stack hidden">
+        <div id="kepInputsGroup" class="input-group-stack hidden" role="tabpanel" aria-labelledby="modeKepBtn">
           <div class="field">
             <div class="field-top">
-              <label for="semiMajorAxis">半长轴 a</label>
+              <label for="semiMajorAxis">半长轴 a <small class="scale-tag">对数滑块</small></label>
               <div class="num-wrap">
-                <input type="number" id="semiMajorAxis" min="6500" max="130000" step="1" value="6791" />
+                <input type="number" id="semiMajorAxis" min="6460" max="406000" step="1" value="6791.1" />
                 <span>km</span>
               </div>
             </div>
-            <input type="range" id="semiMajorAxisRange" min="6500" max="50000" step="1" value="6791" />
+            <input
+              type="range"
+              id="semiMajorAxisRange"
+              min="0"
+              max="1000"
+              step="1"
+              value="12"
+              aria-label="半长轴对数调节滑块"
+            />
           </div>
 
           <div class="field">
             <div class="field-top">
               <label for="eccentricity">偏心率 e</label>
               <div class="num-wrap">
-                <input type="number" id="eccentricity" min="0" max="0.92" step="0.0005" value="0.0007" />
+                <input type="number" id="eccentricity" min="0" max="0.95" step="0.0005" value="0.0007" />
                 <span>—</span>
               </div>
             </div>
-            <input type="range" id="eccentricityRange" min="0" max="0.88" step="0.001" value="0.0007" />
+            <input type="range" id="eccentricityRange" min="0" max="0.95" step="0.0005" value="0.0007" />
           </div>
         </div>
 
@@ -153,18 +212,26 @@
         </div>
         <div class="field">
           <div class="field-top">
-            <label for="targetAlt">目标圆轨道高度 h<sub>target</sub></label>
+            <label for="targetAlt">目标圆轨道高度 h<sub>target</sub> <small class="scale-tag">对数滑块</small></label>
             <div class="num-wrap">
-              <input type="number" id="targetAlt" min="120" max="380000" step="10" value="35786" />
+              <input type="number" id="targetAlt" min="100" max="400000" step="10" value="35786" />
               <span>km</span>
             </div>
           </div>
-          <input type="range" id="targetAltRange" min="150" max="42000" step="10" value="35786" />
+          <input
+            type="range"
+            id="targetAltRange"
+            min="0"
+            max="1000"
+            step="1"
+            value="709"
+            aria-label="目标圆轨道高度对数调节滑块"
+          />
         </div>
         <button type="button" id="edgeVerifyBtn" class="btn-edge">
           调用 Cloudflare Edge API 校核计算
         </button>
-        <div id="edgeVerifyOutput" class="edge-output hidden"></div>
+        <div id="edgeVerifyOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
       </section>
     </aside>
 
@@ -176,7 +243,7 @@
           <div class="viz-header">
             <div>
               <h2>三维地心惯性系轨道视图 (ECI 3D)</h2>
-              <span class="hint">鼠标拖拽旋转视角 · 滚轮缩放 · 黄色矢量代表瞬时速度方向</span>
+              <span class="hint">拖拽或方向键旋转 · 滚轮/+/-缩放 · 黄色矢量代表瞬时速度方向</span>
             </div>
             <div class="sim-controls">
               <button type="button" id="playPauseBtn" class="btn-small active">⏸ 暂停演化</button>
@@ -193,7 +260,14 @@
             </div>
           </div>
           <div class="canvas-wrap">
-            <canvas id="orbit3dCanvas" width="720" height="440"></canvas>
+            <canvas
+              id="orbit3dCanvas"
+              width="720"
+              height="440"
+              tabindex="0"
+              role="img"
+              aria-label="三维地心惯性系卫星轨道可视化画布，支持方向键旋转视角与加减号缩放"
+            ></canvas>
             <div class="canvas-legend">
               <span><i class="dot dot-perigee"></i>近地点 P</span>
               <span><i class="dot dot-apogee"></i>远地点 A</span>
@@ -207,12 +281,19 @@
           <div class="viz-header">
             <div>
               <h2>星下点地面轨迹与覆盖圈 (Ground Track)</h2>
-              <span class="hint">含地球自转与 J₂ 升交点进动 · 连续绘制未来 2.2 个轨道周期</span>
+              <span class="hint">含地球自转与 J₂ 进动 · 鼠标悬停轨迹可拾取未来时刻位置与高度</span>
             </div>
             <div id="subSatReadout" class="subsat-pill">Lat 0.00° · Lon 0.00°</div>
           </div>
-          <div class="canvas-wrap">
-            <canvas id="groundTrackCanvas" width="720" height="440"></canvas>
+          <div class="canvas-wrap canvas-wrap-interactive">
+            <canvas
+              id="groundTrackCanvas"
+              width="720"
+              height="440"
+              role="img"
+              aria-label="二维世界地图星下点地面轨迹与瞬时视距覆盖圈画布"
+            ></canvas>
+            <div id="groundTrackTooltip" class="map-tooltip hidden" role="tooltip"></div>
             <div class="canvas-legend">
               <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
               <span><i class="dot dot-footprint"></i>瞬时视距覆盖圈</span>
@@ -278,7 +359,7 @@
 
   <footer class="footer">
     <span>基准常数：μ = 398600.4418 km³/s² · R<sub>E</sub> = 6378.137 km (WGS-84) · J₂ = 1.08262668×10⁻³</span>
-    <span>GitHub 仓库自动关联 Cloudflare Workers 构建发布</span>
+    <span>GitHub 仓库自动关联 Cloudflare 构建发布</span>
   </footer>
 
   <script type="module" src="/app.js"></script>

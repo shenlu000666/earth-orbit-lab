@@ -4,13 +4,14 @@
  */
 
 export const EARTH = Object.freeze({
-  MU: 398600.4418,          // Standard gravitational parameter [km^3/s^2]
-  R_EQ: 6378.137,           // WGS-84 equatorial radius [km]
-  R_POLAR: 6356.7523142,    // WGS-84 polar radius [km]
-  J2: 1.08262668e-3,        // Second zonal harmonic coefficient
-  OMEGA_E: 7.2921150e-5,    // Earth rotation rate [rad/s]
-  SIDEREAL_DAY: 86164.0905, // Sidereal day [s]
-  SOLAR_DAY: 86400.0        // Solar day [s]
+  MU: 398600.4418,             // Standard gravitational parameter [km^3/s^2]
+  R_EQ: 6378.137,              // WGS-84 equatorial radius [km]
+  R_POLAR: 6356.7523142,       // WGS-84 polar radius [km]
+  FLATTENING: 1 / 298.257223563, // WGS-84 flattening f
+  J2: 1.08262668e-3,           // Second zonal harmonic coefficient
+  OMEGA_E: 7.2921150e-5,       // Earth rotation rate [rad/s]
+  SIDEREAL_DAY: 86164.0905,    // Sidereal day [s]
+  SOLAR_DAY: 86400.0           // Solar day [s]
 });
 
 export const DEG2RAD = Math.PI / 180;
@@ -209,6 +210,106 @@ export function keplerianToECI({ aKm, e, incRad, raanRad, argPerigeeRad, nuRad }
   ];
 
   return { rKm: r, rEci, vEci };
+}
+
+/**
+ * Convert ECI position [km] & velocity [km/s] into Classical Orbital Elements (COE)
+ */
+export function rvToKeplerian(rEci, vEci, mu = EARTH.MU) {
+  const [rx, ry, rz] = rEci;
+  const [vx, vy, vz] = vEci;
+  const rMag = Math.hypot(rx, ry, rz);
+  const vMagSq = vx * vx + vy * vy + vz * vz;
+  const rDotV = rx * vx + ry * vy + rz * vz;
+
+  // Specific angular momentum h = r x v
+  const hx = ry * vz - rz * vy;
+  const hy = rz * vx - rx * vz;
+  const hz = rx * vy - ry * vx;
+  const hMag = Math.hypot(hx, hy, hz);
+
+  // Node vector n = k x h = [-hy, hx, 0]
+  const nx = -hy;
+  const ny = hx;
+  const nMag = Math.hypot(nx, ny);
+
+  // Eccentricity vector e = ((v^2 - mu/r)*r - (r.v)*v) / mu
+  const c1 = vMagSq - mu / rMag;
+  const ex = (c1 * rx - rDotV * vx) / mu;
+  const ey = (c1 * ry - rDotV * vy) / mu;
+  const ez = (c1 * rz - rDotV * vz) / mu;
+  const e = clamp(Math.hypot(ex, ey, ez), 0, 0.9999);
+
+  // Semi-major axis a
+  const energy = 0.5 * vMagSq - mu / rMag;
+  const aKm = Math.abs(energy) > 1e-9 ? -mu / (2 * energy) : hMag * hMag / mu;
+
+  // Inclination
+  const incRad = Math.acos(clamp(hz / (hMag || 1), -1, 1));
+  const equatorial = nMag < 1e-9;
+  const circular = e < 1e-8;
+
+  // RAAN
+  let raanRad = 0;
+  if (!equatorial) {
+    raanRad = Math.atan2(ny, nx);
+    if (raanRad < 0) raanRad += 2 * Math.PI;
+  }
+
+  // Argument of perigee
+  let argPerigeeRad = 0;
+  if (!circular) {
+    if (!equatorial) {
+      const cosW = clamp((nx * ex + ny * ey) / (nMag * e), -1, 1);
+      argPerigeeRad = ez >= 0 ? Math.acos(cosW) : 2 * Math.PI - Math.acos(cosW);
+    } else {
+      argPerigeeRad = Math.atan2(ey, ex);
+      if (hz < 0) argPerigeeRad = -argPerigeeRad;
+      if (argPerigeeRad < 0) argPerigeeRad += 2 * Math.PI;
+    }
+  }
+
+  // True anomaly
+  let nuRad = 0;
+  if (!circular) {
+    const cosNu = clamp((ex * rx + ey * ry + ez * rz) / (e * rMag), -1, 1);
+    nuRad = rDotV >= 0 ? Math.acos(cosNu) : 2 * Math.PI - Math.acos(cosNu);
+  } else if (!equatorial) {
+    const cosU = clamp((nx * rx + ny * ry) / (nMag * rMag), -1, 1);
+    nuRad = rz >= 0 ? Math.acos(cosU) : 2 * Math.PI - Math.acos(cosU);
+  } else {
+    nuRad = Math.atan2(ry, rx);
+    if (hz < 0) nuRad = -nuRad;
+    if (nuRad < 0) nuRad += 2 * Math.PI;
+  }
+
+  const perigeeAltKm = Math.max(80, aKm * (1 - e) - EARTH.R_EQ);
+  const apogeeAltKm = Math.max(perigeeAltKm, aKm * (1 + e) - EARTH.R_EQ);
+
+  return {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    perigeeAltKm,
+    apogeeAltKm,
+    inclinationDeg: incRad * RAD2DEG,
+    raanDeg: normalizeDeg(raanRad * RAD2DEG),
+    argPerigeeDeg: normalizeDeg(argPerigeeRad * RAD2DEG),
+    trueAnomalyDeg: normalizeDeg(nuRad * RAD2DEG)
+  };
+}
+
+/**
+ * Logarithmic slider mapping [minVal..maxVal] <-> [0..sliderMax]
+ */
+export function valueToLogSlider(val, minVal = 100, maxVal = 400000, sliderMax = 1000) {
+  const safeVal = clamp(Number(val) || minVal, minVal, maxVal);
+  const ratio = Math.log(safeVal / minVal) / Math.log(maxVal / minVal);
+  return Math.round(clamp(ratio, 0, 1) * sliderMax);
+}
+
+export function logSliderToValue(sliderPos, minVal = 100, maxVal = 400000, sliderMax = 1000) {
+  const t = clamp((Number(sliderPos) || 0) / sliderMax, 0, 1);
+  return minVal * Math.pow(maxVal / minVal, t);
 }
 
 /**

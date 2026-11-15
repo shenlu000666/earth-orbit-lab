@@ -6,7 +6,10 @@ const requiredFiles = [
   "public/styles.css",
   "public/app.js",
   "public/orbit-engine.js",
+  "public/favicon.svg",
+  "shared/api-router.js",
   "src/worker.js",
+  "functions/api/[[route]].js",
   "wrangler.jsonc"
 ];
 
@@ -25,5 +28,5 @@ for (const preset of PRESET_ORBITS) {
 
 const geo = calculateOrbit(PRESET_ORBITS.find(p => p.id === "geo"));
 console.log(
-  `[verify-build] Verified ${PRESET_ORBITS.length} presets. GEO period = ${geo.kinematics.periodMin.toFixed(2)} min.`
+  `[verify-build] Verified ${PRESET_ORBITS.length} presets & shared Edge API router. GEO period = ${geo.kinematics.periodMin.toFixed(2)} min.`
 );
