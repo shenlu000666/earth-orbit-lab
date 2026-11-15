@@ -32,6 +32,7 @@ export {
   Quaternion,
   Color,
   AdditiveBlending,
+  NormalBlending,
   BackSide,
   DoubleSide,
   LinearFilter,

@@ -551,12 +551,19 @@
               aria-label="二维矢量投影三维地心惯性系轨道画布"
             ></canvas>
             <div id="hud3dOverlay" class="canvas-hud">仿真时钟 +0m 00s</div>
-            <div class="canvas-legend">
-              <span><i class="dot dot-perigee"></i>近地点 P</span>
-              <span><i class="dot dot-apogee"></i>远地点 A</span>
-              <span><i class="dot dot-sat"></i>航天器</span>
-              <span><i class="dot dot-transfer"></i>转移椭圆</span>
-              <span><i class="dot dot-station"></i>目标轨 / 测控链路</span>
+            <div class="canvas-legend canvas-legend-split">
+              <div class="legend-items">
+                <span><i class="dot dot-perigee"></i>近地点 P</span>
+                <span><i class="dot dot-apogee"></i>远地点 A</span>
+                <span><i class="dot dot-sat"></i>航天器</span>
+                <span><i class="dot dot-transfer"></i>转移椭圆</span>
+              </div>
+              <div class="layer-pills" aria-label="三维物理图层开关">
+                <button type="button" id="toggleTrailBtn" class="chip-btn active" title="开启/关闭航天器发光运动尾迹带">运动尾迹</button>
+                <button type="button" id="toggleUmbraBtn" class="chip-btn active" title="开启/关闭地球反日向三维圆锥本影区">地球本影锥</button>
+                <button type="button" id="toggleStationConeBtn" class="chip-btn active" title="开启/关闭地面测控站最低通信仰角三维视场锥">测站视场锥</button>
+                <button type="button" id="toggleGizmosBtn" class="chip-btn" title="一键显示春分点 ♈ 与轨道六根数 Ω/i/ω/ν 三维教学几何弧">六根数几何弧</button>
+              </div>
             </div>
           </div>
         </div>
@@ -585,6 +592,38 @@
               <span><i class="dot dot-night"></i>夜半球晨昏线</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Interactive Mission Timeline Scrubber & Arbitrary Epoch Time-Machine -->
+      <div id="timelineBar" class="panel timeline-bar" role="region" aria-label="仿真时间轴推演与任意历元跳转控制条">
+        <div class="timeline-transport">
+          <button type="button" id="stepBack15Btn" class="btn-small" title="向过去回退 15 分钟">⏮ -15m</button>
+          <button type="button" id="resetTimelineBtn" class="btn-small" title="回到当前历元原点 (T+0)">📍 历元原点</button>
+          <button type="button" id="stepFwd15Btn" class="btn-small" title="向未来快进 15 分钟">+15m ⏭</button>
+          <button type="button" id="jumpNextPassBtn" class="btn-small active" title="一键跳转至下一次地面站过境峰值时刻 (TCA)">
+            🎯 跳至下次过境
+          </button>
+        </div>
+
+        <div class="timeline-scrubber-wrap">
+          <span id="timelineOffsetReadout" class="timeline-offset">T+00m 00s</span>
+          <input
+            type="range"
+            id="timelineScrubber"
+            min="-1"
+            max="3"
+            step="0.002"
+            value="0"
+            aria-label="以轨道周期为单位前后拖拽推演仿真时刻"
+          />
+          <span class="timeline-range-hint">-1T … +3T</span>
+        </div>
+
+        <div class="timeline-epoch-picker">
+          <label for="epochPickerInput" id="epochPickerLabel" class="speed-label">历元 (UTC)</label>
+          <input type="datetime-local" id="epochPickerInput" class="epoch-input" step="1" />
+          <button type="button" id="applyEpochBtn" class="btn-small">跳转历元</button>
         </div>
       </div>
 
@@ -647,24 +686,36 @@
         <div class="panel analysis-card">
           <div class="viz-header">
             <div>
-              <h3>未来 24h 地面测控与肉眼观测过境预报</h3>
-              <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角门限 ≥ 10°</span>
+              <h3>未来 24h 地面测控过境预报与极坐标天顶雷达图</h3>
+              <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角门限 ≥ 10° · 点击任意弧段一键跳转时刻</span>
             </div>
             <button type="button" id="refreshPassesBtn" class="btn-small">🔄 刷新预报</button>
           </div>
-          <div class="pass-table-wrap">
-            <table class="pass-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th id="passColAos">入境 AOS (UTC)</th>
-                  <th>峰值仰角 TCA</th>
-                  <th id="passColLos">出境 LOS (UTC)</th>
-                  <th>时长 / 观测条件</th>
-                </tr>
-              </thead>
-              <tbody id="passTableBody"></tbody>
-            </table>
+          <div class="pass-sky-split">
+            <div class="pass-table-wrap">
+              <table class="pass-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th id="passColAos">入境 AOS (UTC)</th>
+                    <th>峰值仰角 TCA</th>
+                    <th id="passColLos">出境 LOS (UTC)</th>
+                    <th>时长 / 观测条件</th>
+                  </tr>
+                </thead>
+                <tbody id="passTableBody"></tbody>
+              </table>
+            </div>
+            <div class="skyplot-panel">
+              <canvas
+                id="skyplotCanvas"
+                width="196"
+                height="196"
+                role="img"
+                aria-label="地面站极坐标方位角与俯仰角过境天顶雷达图"
+              ></canvas>
+              <span id="skyplotCaption" class="skyplot-caption">天顶极坐标 Az-El 轨迹</span>
+            </div>
           </div>
         </div>
       </div>

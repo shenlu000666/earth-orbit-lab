@@ -509,6 +509,13 @@ body {
   background: rgba(56, 189, 248, 0.15);
 }
 
+.chip-btn.active {
+  border-color: var(--cyan);
+  background: rgba(56, 189, 248, 0.22);
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
 .segmented {
   display: inline-flex;
   background: var(--bg-input);
@@ -925,6 +932,83 @@ input:focus-visible {
   color: var(--text-muted);
 }
 
+.canvas-legend-split {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.legend-items,
+.layer-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.layer-pills .chip-btn {
+  font-size: 0.65rem;
+  padding: 2px 6px;
+}
+
+/* Interactive Mission Timeline Scrubber & Epoch Bar */
+.timeline-bar {
+  padding: 9px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.timeline-transport,
+.timeline-epoch-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.timeline-scrubber-wrap {
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+}
+
+.timeline-offset {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--cyan-strong);
+  min-width: 90px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-range-hint {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.epoch-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: var(--text-main);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.72rem;
+  color-scheme: dark;
+}
+
+[data-theme="paper"] .epoch-input {
+  color-scheme: light;
+}
+
 .dot {
   display: inline-block;
   width: 8px;
@@ -1012,25 +1096,76 @@ input:focus-visible {
   cursor: crosshair;
 }
 
+.pass-sky-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 196px;
+  gap: 11px;
+  align-items: stretch;
+}
+
 .pass-table-wrap {
-  max-height: 205px;
+  max-height: 212px;
   overflow-y: auto;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--bg-input);
 }
 
+.skyplot-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+
+#skyplotCanvas {
+  width: 182px;
+  height: 182px;
+  aspect-ratio: 1 / 1;
+  border-radius: 7px;
+}
+
+.skyplot-caption {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
 .pass-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.73rem;
+  font-size: 0.72rem;
 }
 
 .pass-table th,
 .pass-table td {
-  padding: 6px 8px;
+  padding: 6px 7px;
   text-align: left;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.pass-row-clickable {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.pass-row-clickable:hover {
+  background: rgba(56, 189, 248, 0.11);
+}
+
+.pass-row-clickable.active-pass {
+  background: rgba(52, 211, 153, 0.15);
+  box-shadow: inset 3px 0 0 var(--emerald);
 }
 
 .pass-table th {
@@ -1160,5 +1295,9 @@ input:focus-visible {
 
   .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pass-sky-split {
+    grid-template-columns: 1fr;
   }
 }

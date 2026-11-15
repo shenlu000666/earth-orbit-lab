@@ -257,3 +257,33 @@ test("V3-P0: Full-chain SGP4 TLE propagation, Edelbaum electric spiral transfer,
   );
   assert.equal(oversizeRes.status, 413);
 });
+
+test("V3-P1: Polar Az-El Skyplot arc sampling, TCA jump alignment & twilight naked-eye optical visibility", () => {
+  const sso = calculateOrbit(PRESET_ORBITS.find(p => p.id === "sso"));
+  const kashi = GROUND_STATIONS.find(s => s.id === "kashi");
+  const startUtcMs = Date.UTC(2026, 2, 20, 0, 0, 0); // Equinox
+  const passes = predictGroundPasses(sso, kashi, {
+    startUtcMs,
+    hours: 48,
+    minElevationDeg: 10,
+    maxPasses: 12
+  });
+
+  assert.ok(passes.length >= 3, `Expected >=3 SSO passes over Kashi in 48h, got ${passes.length}`);
+  for (const p of passes) {
+    assert.ok(p.tcaUtcMs >= p.aosUtcMs && p.tcaUtcMs <= p.losUtcMs);
+    assert.equal(p.skyArc.length, 25);
+    let maxArcEl = -90;
+    for (const pt of p.skyArc) {
+      assert.ok(pt.azDeg >= 0 && pt.azDeg <= 360);
+      assert.ok(pt.elDeg >= -2 && pt.elDeg <= 90.01);
+      assert.equal(typeof pt.sunlit, "boolean");
+      if (pt.elDeg > maxArcEl) maxArcEl = pt.elDeg;
+    }
+    assert.ok(Math.abs(maxArcEl - p.maxElevationDeg) < 2.0);
+    if (p.opticalVisible) {
+      assert.equal(p.satSunlitAtTca, true);
+      assert.ok(p.sunElevationAtTcaDeg <= -6.0);
+    }
+  }
+});
