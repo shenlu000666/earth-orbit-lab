@@ -21,10 +21,19 @@ import {
   predictGroundPasses,
   sampleOrbitProfile,
   generateWalkerConstellation,
-  generateEphemerisCSV
+  generateEphemerisCSV,
+  generateCCSDS_OEM,
+  generatePassCalendarICS,
+  checkEarthLineOfSight
 } from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
-import { propagateTLEToState } from "../public/tle-propagator.js";
+import {
+  propagateTLEToState,
+  sampleTLEGroundTrack,
+  predictTLEGroundPasses,
+  sampleTLEOrbitProfile,
+  generateTLEEphemerisCSV
+} from "../public/tle-propagator.js";
 import { handleApiRequest } from "../shared/api-router.js";
 
 test("Kepler solver accurately inverts M = E - e sin(E) across circular and high-e orbits", () => {
@@ -175,4 +184,76 @@ test("Combined plane-change Hohmann transfer, propellant mass fraction, Walker c
   const rows = csv.trim().split("\n");
   assert.equal(rows.length, 22);
   assert.ok(rows[0].startsWith("step,utc_iso,elapsed_sec"));
+});
+
+test("V3-P0: Full-chain SGP4 TLE propagation, Edelbaum electric spiral transfer, atmospheric drag & OEM/ICS exports", async () => {
+  // 1) Full-chain native SGP4 ground track, pass prediction & profile
+  const iss = LIVE_TLE_SATELLITES.find(s => s.id === "iss");
+  const rawTle = `${iss.name}\n${iss.line1}\n${iss.line2}`;
+  const startMs = Date.UTC(2025, 2, 2, 12, 0, 0);
+
+  const prop = propagateTLEToState(rawTle, new Date(startMs));
+  assert.ok(prop.meanElements.semiMajorAxisKm > 6700 && prop.meanElements.semiMajorAxisKm < 6850);
+
+  const tleTrack = sampleTLEGroundTrack(rawTle, startMs, 1.0, 40);
+  assert.equal(tleTrack.length, 41);
+
+  const tleProfile = sampleTLEOrbitProfile(rawTle, startMs, 60);
+  assert.equal(tleProfile.samples.length, 61);
+
+  const tlePasses = predictTLEGroundPasses(rawTle, GROUND_STATIONS[0], {
+    startUtcMs: startMs,
+    hours: 24,
+    minElevationDeg: 10
+  });
+  assert.ok(tlePasses.length >= 2);
+  assert.ok(Array.isArray(tlePasses[0].skyArc) && tlePasses[0].skyArc.length >= 20);
+  assert.equal(typeof tlePasses[0].opticalVisible, "boolean");
+
+  const tleCsv = generateTLEEphemerisCSV(rawTle, startMs, 1.0, 15);
+  assert.equal(tleCsv.trim().split("\n").length, 17);
+
+  // 2) Edelbaum continuous low-thrust electric propulsion (LEO 400km i=28.5° -> GEO 35786km i=0°, Isp=1650s)
+  const elecTransfer = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 400,
+    apogeeAltKm: 400,
+    inclinationDeg: 28.5,
+    targetAltKm: 35786,
+    targetInclinationDeg: 0,
+    ispSec: 1650,
+    spacecraftMassKg: 1200,
+    thrustMN: 250
+  });
+  assert.equal(elecTransfer.hohmann.isLowThrust, true);
+  // Edelbaum Δv for 400km@28.5° -> GEO@0° is ~5.75 km/s, larger than impulsive Hohmann (~4.25 km/s)
+  assert.ok(elecTransfer.hohmann.edelbaumDvKmS > elecTransfer.hohmann.dvTotalKmS);
+  assert.ok(elecTransfer.hohmann.edelbaumDvKmS > 5.4 && elecTransfer.hohmann.edelbaumDvKmS < 6.1);
+  assert.ok(elecTransfer.hohmann.spiralTransferDays > 150 && elecTransfer.hohmann.spiralTransferDays < 320);
+
+  // 3) Atmospheric drag: ISS (~408km) decays tens of meters/day; GEO (35786km) has zero drag
+  assert.equal(elecTransfer.drag.negligible, false);
+  assert.ok(elecTransfer.drag.decayMetersPerDay > 15 && elecTransfer.drag.decayMetersPerDay < 250);
+  const geo = calculateOrbit(PRESET_ORBITS.find(p => p.id === "geo"));
+  assert.equal(geo.drag.negligible, true);
+  assert.equal(geo.drag.decayMetersPerDay, 0);
+
+  // 4) CCSDS OEM 2.0, iCal .ics, ISL LOS & bounded API payload check
+  const oem = generateCCSDS_OEM(elecTransfer, { startUtcMs: startMs, numOrbits: 0.5, steps: 10 });
+  assert.ok(oem.includes("CCSDS_OEM_VERS = 2.0"));
+  const ics = generatePassCalendarICS(tlePasses, { satName: "ISS", stationName: "北京站" });
+  assert.ok(ics.includes("BEGIN:VCALENDAR") && ics.includes("BEGIN:VEVENT"));
+
+  const losBlocked = checkEarthLineOfSight([6800, 0, 0], [-6800, 0, 0]);
+  const losClear = checkEarthLineOfSight([42164, 0, 0], [0, 42164, 0]);
+  assert.equal(losBlocked.unobstructed, false);
+  assert.equal(losClear.unobstructed, true);
+
+  const openApiRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/openapi.json"));
+  assert.equal(openApiRes.status, 200);
+  const bigBody = "x".repeat(40000);
+  const oversizeRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/calculate", { method: "POST", body: bigBody })
+  );
+  assert.equal(oversizeRes.status, 413);
 });

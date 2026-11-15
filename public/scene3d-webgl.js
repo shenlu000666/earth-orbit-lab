@@ -191,7 +191,7 @@ export function createOrbitWebGLController(canvas) {
       canvas,
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       powerPreference: "high-performance"
     });
   } catch {
@@ -462,9 +462,16 @@ export function createOrbitWebGLController(canvas) {
   );
   scene.add(commsLinkLine);
 
-  // Walker Constellation Points & Plane Rings
+  // Walker Constellation Points (pre-allocated zero-GC GPU attribute) & Plane Rings
+  const MAX_WALKER_SATS = 256;
+  const walkerBuffer = new Float32Array(MAX_WALKER_SATS * 3);
+  const walkerPosAttr = new THREE.Float32BufferAttribute(walkerBuffer, 3);
+  walkerPosAttr.setUsage(THREE.DynamicDrawUsage);
+
   const constellationGroup = new THREE.Group();
   const walkerPointsGeom = new THREE.BufferGeometry();
+  walkerPointsGeom.setAttribute("position", walkerPosAttr);
+  walkerPointsGeom.setDrawRange(0, 0);
   const walkerPoints = new THREE.Points(
     walkerPointsGeom,
     new THREE.PointsMaterial({ color: 0x38bdf8, size: 5.5, sizeAttenuation: false })
@@ -475,6 +482,7 @@ export function createOrbitWebGLController(canvas) {
 
   let lastOrbitSignature = "";
   let lastTargetExtent = 0;
+  let lastTheme = "dark";
 
   function resizeIfNeeded() {
     const rect = canvas.getBoundingClientRect();
@@ -651,9 +659,28 @@ export function createOrbitWebGLController(canvas) {
     }
   }
 
-  function render({ orbitResult, gmstRad, sunInfo, station, stationLook, showTransfer, constellationData }) {
+  function render(frameArgs) {
+    const {
+      theme = "dark",
+      orbitResult,
+      gmstRad,
+      sunInfo,
+      station,
+      stationLook,
+      showTransfer,
+      constellationData
+    } = frameArgs || {};
     if (!orbitResult) return;
     resizeIfNeeded();
+
+    if (theme !== lastTheme) {
+      lastTheme = theme;
+      const isPaper = theme === "paper";
+      starPoints.visible = !isPaper;
+      orbitLine.material.color.setHex(isPaper ? 0x6d28d9 : 0xc084fc);
+      eqLine.material.color.setHex(isPaper ? 0x0284c7 : 0x38bdf8);
+      eqLine.material.opacity = isPaper ? 0.35 : 0.24;
+    }
 
     // Rotate Earth by real GMST
     earthMesh.rotation.y = gmstRad;
@@ -733,17 +760,18 @@ export function createOrbitWebGLController(canvas) {
       }
     }
 
-    // Walker Constellation Satellite Positions
+    // Walker Constellation Satellite Positions (in-place zero-GC buffer update)
     if (constellationData && constellationData.satellites.length > 0) {
+      const count = Math.min(MAX_WALKER_SATS, constellationData.satellites.length);
       constellationGroup.visible = true;
-      const arr = new Float32Array(constellationData.satellites.length * 3);
-      constellationData.satellites.forEach((s, idx) => {
-        const v = eciKmToVec3(s.rEciKm);
-        arr[idx * 3] = v.x;
-        arr[idx * 3 + 1] = v.y;
-        arr[idx * 3 + 2] = v.z;
-      });
-      walkerPointsGeom.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+      for (let idx = 0; idx < count; idx++) {
+        const v = eciKmToVec3(constellationData.satellites[idx].rEciKm);
+        walkerBuffer[idx * 3] = v.x;
+        walkerBuffer[idx * 3 + 1] = v.y;
+        walkerBuffer[idx * 3 + 2] = v.z;
+      }
+      walkerPosAttr.needsUpdate = true;
+      walkerPointsGeom.setDrawRange(0, count);
     } else {
       constellationGroup.visible = false;
     }

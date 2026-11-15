@@ -559,46 +559,22 @@ export function computeElevationFootprintAngle(radiusKm, minElevationDeg = 0) {
 }
 
 /**
- * Predict upcoming ground station passes over the next `hours` using J2 secular propagation
+ * Generic pass scanner given an evaluator `evalPosAt(dtSec) -> rEciKm`
+ * Computes AOS/TCA/LOS, station solar elevation, naked-eye optical visibility, and 25-point polar skyArc.
  */
-export function predictGroundPasses(
-  orbitResult,
+export function scanPassesWithEvaluator(
+  evalPosAt,
   station,
-  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, maxPasses = 8 } = {}
+  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, maxPasses = 10, stepSec = 25 } = {}
 ) {
-  const {
-    semiMajorAxisKm: aKm,
-    eccentricity: e,
-    inclinationDeg,
-    raanDeg,
-    argPerigeeDeg,
-    meanAnomalyDeg
-  } = orbitResult.elements;
-  const { meanMotionRadPerSec } = orbitResult.kinematics;
-  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
-
-  const incRad = inclinationDeg * DEG2RAD;
-  const raan0 = raanDeg * DEG2RAD;
-  const argp0 = argPerigeeDeg * DEG2RAD;
-  const M0 = meanAnomalyDeg * DEG2RAD;
-  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
-  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
   const gmst0 = computeGMST(startUtcMs);
 
   const evalAt = dtSec => {
-    const M = M0 + meanMotionRadPerSec * dtSec;
-    const E = solveKepler(M, e);
-    const nuRad = trueFromEccentric(E, e);
-    const { rEci } = keplerianToECI({
-      aKm,
-      e,
-      incRad,
-      raanRad: raan0 + raanDot * dtSec,
-      argPerigeeRad: argp0 + argpDot * dtSec,
-      nuRad
-    });
+    const rEci = evalPosAt(dtSec);
+    if (!rEci) return { azimuthDeg: 0, elevationDeg: -90, rangeKm: 999999, visible: false, rEci: null };
     const gmst = gmst0 + EARTH.OMEGA_E * dtSec;
-    return computeTopocentricLookAngles(rEci, gmst, station, minElevationDeg);
+    const look = computeTopocentricLookAngles(rEci, gmst, station, minElevationDeg);
+    return { ...look, rEci, gmst };
   };
 
   const refineCrossing = (tLow, tHigh, rising) => {
@@ -615,7 +591,6 @@ export function predictGroundPasses(
   };
 
   const totalSec = hours * 3600;
-  const stepSec = Math.max(15, Math.min(45, Math.round(orbitResult.kinematics.periodSec / 180)));
   const passes = [];
 
   let inPass = false;
@@ -624,6 +599,7 @@ export function predictGroundPasses(
   let bestEl = -90;
   let bestDt = 0;
   let bestRange = 0;
+  let bestAz = 0;
   let prevLook = evalAt(0);
   if (prevLook.visible) {
     inPass = true;
@@ -632,6 +608,7 @@ export function predictGroundPasses(
     bestEl = prevLook.elevationDeg;
     bestDt = 0;
     bestRange = prevLook.rangeKm;
+    bestAz = prevLook.azimuthDeg;
   }
 
   for (let dt = stepSec; dt <= totalSec; dt += stepSec) {
@@ -644,11 +621,13 @@ export function predictGroundPasses(
       bestEl = curLook.elevationDeg;
       bestDt = dt;
       bestRange = curLook.rangeKm;
+      bestAz = curLook.azimuthDeg;
     } else if (inPass && curLook.visible) {
       if (curLook.elevationDeg > bestEl) {
         bestEl = curLook.elevationDeg;
         bestDt = dt;
         bestRange = curLook.rangeKm;
+        bestAz = curLook.azimuthDeg;
       }
     } else if (inPass && !curLook.visible) {
       const losDt = refineCrossing(dt - stepSec, dt, false);
@@ -663,19 +642,52 @@ export function predictGroundPasses(
           bestEl = fl.elevationDeg;
           bestDt = f;
           bestRange = fl.rangeKm;
+          bestAz = fl.azimuthDeg;
         }
       }
 
       if (losDt - aosDt >= 20) {
+        const tcaMs = startUtcMs + bestDt * 1000;
+        const tcaEval = evalAt(bestDt);
+        const sunAtTca = computeSunPositionECI(tcaMs, tcaEval.gmst);
+        const sunLookAtStation = computeTopocentricLookAngles(sunAtTca.rSunEciKm, tcaEval.gmst, station, -90);
+        const satShadowAtTca = tcaEval.rEci
+          ? evaluateSolarEclipse(tcaEval.rEci, sunAtTca.rSunEciKm)
+          : { inShadow: true };
+        const opticalVisible = sunLookAtStation.elevationDeg <= -6.0 && !satShadowAtTca.inShadow;
+
+        // Sample 24 sky-arc points for Polar Az-El Skyplot
+        const skyArc = [];
+        const arcSteps = 24;
+        for (let k = 0; k <= arcSteps; k++) {
+          const sampleDt = aosDt + ((losDt - aosDt) * k) / arcSteps;
+          const sl = evalAt(sampleDt);
+          const sSun = computeSunPositionECI(startUtcMs + sampleDt * 1000, sl.gmst);
+          const sShadow = sl.rEci ? evaluateSolarEclipse(sl.rEci, sSun.rSunEciKm) : { inShadow: true };
+          skyArc.push({
+            dtSec: sampleDt,
+            utcMs: startUtcMs + sampleDt * 1000,
+            azDeg: sl.azimuthDeg,
+            elDeg: Math.max(0, sl.elevationDeg),
+            rangeKm: sl.rangeKm,
+            sunlit: !sShadow.inShadow
+          });
+        }
+
         passes.push({
           aosUtcMs: startUtcMs + aosDt * 1000,
-          tcaUtcMs: startUtcMs + bestDt * 1000,
+          tcaUtcMs: tcaMs,
           losUtcMs: startUtcMs + losDt * 1000,
           durationSec: Math.round(losDt - aosDt),
           aosAzimuthDeg: aosAz,
+          tcaAzimuthDeg: bestAz,
           losAzimuthDeg: losLook.azimuthDeg,
           maxElevationDeg: bestEl,
-          minRangeKm: bestRange
+          minRangeKm: bestRange,
+          sunElevationAtTcaDeg: sunLookAtStation.elevationDeg,
+          satSunlitAtTca: !satShadowAtTca.inShadow,
+          opticalVisible,
+          skyArc
         });
         if (passes.length >= maxPasses) break;
       }
@@ -685,6 +697,129 @@ export function predictGroundPasses(
   }
 
   return passes;
+}
+
+/**
+ * Predict upcoming ground station passes over the next `hours` using J2 secular propagation
+ */
+export function predictGroundPasses(
+  orbitResult,
+  station,
+  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, maxPasses = 10 } = {}
+) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const { meanMotionRadPerSec, periodSec } = orbitResult.kinematics;
+  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raan0 = raanDeg * DEG2RAD;
+  const argp0 = argPerigeeDeg * DEG2RAD;
+  const M0 = meanAnomalyDeg * DEG2RAD;
+  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const stepSec = Math.max(15, Math.min(45, Math.round(periodSec / 180)));
+
+  return scanPassesWithEvaluator(
+    dtSec => {
+      const M = M0 + meanMotionRadPerSec * dtSec;
+      const E = solveKepler(M, e);
+      const nuRad = trueFromEccentric(E, e);
+      return keplerianToECI({
+        aKm,
+        e,
+        incRad,
+        raanRad: raan0 + raanDot * dtSec,
+        argPerigeeRad: argp0 + argpDot * dtSec,
+        nuRad
+      }).rEci;
+    },
+    station,
+    { startUtcMs, hours, minElevationDeg, maxPasses, stepSec }
+  );
+}
+
+// Piecewise exponential thermosphere model (CIRA / US Standard Atmosphere 1976 mean solar activity)
+const THERMOSPHERE_TABLE = [
+  [80, 1.846e-5, 5.4],
+  [100, 5.297e-7, 5.877],
+  [130, 8.152e-9, 16.14],
+  [150, 2.070e-9, 26.828],
+  [200, 2.789e-10, 37.105],
+  [250, 7.248e-11, 45.546],
+  [300, 2.418e-11, 53.628],
+  [350, 9.518e-12, 53.298],
+  [400, 3.725e-12, 58.515],
+  [450, 1.585e-12, 60.828],
+  [500, 6.967e-13, 63.822],
+  [600, 1.454e-13, 71.835],
+  [700, 3.614e-14, 88.667],
+  [800, 1.170e-14, 124.64],
+  [900, 5.245e-15, 181.05],
+  [1000, 3.019e-15, 268.0]
+];
+
+/**
+ * Estimate LEO atmospheric density, orbital semi-major axis decay rate [m/day], and annual station-keeping Δv
+ */
+export function estimateAtmosphericDrag({
+  perigeeAltKm,
+  semiMajorAxisKm,
+  eccentricity,
+  periodSec,
+  meanMotionRadPerSec,
+  ballisticCoeffKgM2 = 110
+}) {
+  if (perigeeAltKm > 1100) {
+    return {
+      negligible: true,
+      densityPerigeeKgM3: 0,
+      decayMetersPerDay: 0,
+      stationkeepingMpsPerYear: 0,
+      lifetimeLabel: "> 10,000 年 (超高轨基本无大气阻力)"
+    };
+  }
+
+  let base = THERMOSPHERE_TABLE[0];
+  for (const row of THERMOSPHERE_TABLE) {
+    if (perigeeAltKm >= row[0]) base = row;
+    else break;
+  }
+  const [h0, rho0, scaleH] = base;
+  const rhoPerigee = rho0 * Math.exp(-(perigeeAltKm - h0) / scaleH);
+
+  // King-Hele eccentricity attenuation factor around perigee
+  const z = (semiMajorAxisKm * eccentricity) / scaleH;
+  const eccAtten = z > 0.25 ? Math.min(1, Math.sqrt(1 / (2 * Math.PI * z))) : 1.0;
+
+  const aMeters = semiMajorAxisKm * 1000;
+  const bc = Math.max(15, ballisticCoeffKgM2);
+  const deltaAPerRevM = 2 * Math.PI * (rhoPerigee / bc) * aMeters * aMeters * eccAtten;
+  const revsPerDay = EARTH.SOLAR_DAY / Math.max(1, periodSec);
+  const decayMetersPerDay = deltaAPerRevM * revsPerDay;
+  const stationkeepingMpsPerYear = 0.5 * meanMotionRadPerSec * (decayMetersPerDay * 365.25);
+
+  const marginKm = Math.max(1, perigeeAltKm - 120);
+  const approxYears = (marginKm * 1000) / Math.max(1e-6, decayMetersPerDay * 365.25 * 2.2);
+  let lifetimeLabel;
+  if (approxYears < 0.1) lifetimeLabel = `< ${Math.max(1, Math.round(approxYears * 365))} 天 (快速再入衰减)`;
+  else if (approxYears < 2) lifetimeLabel = `约 ${(approxYears * 12).toFixed(1)} 个月`;
+  else if (approxYears < 200) lifetimeLabel = `约 ${approxYears.toFixed(1)} 年`;
+  else lifetimeLabel = "> 200 年 (长寿命稳定轨道)";
+
+  return {
+    negligible: decayMetersPerDay < 0.05,
+    densityPerigeeKgM3: rhoPerigee,
+    decayMetersPerDay,
+    stationkeepingMpsPerYear,
+    lifetimeLabel
+  };
 }
 
 /**
@@ -820,6 +955,15 @@ export function calculateOrbit(rawInput = {}) {
     180
   );
   const ispSec = clamp(numOr(rawInput.ispSec, 315), 50, 5000);
+  const spacecraftMassKg = clamp(numOr(rawInput.spacecraftMassKg, 1000), 5, 500000);
+  const thrustMN = clamp(numOr(rawInput.thrustMN, 200), 1, 500000);
+  const ballisticCoeffKgM2 = clamp(numOr(rawInput.ballisticCoeffKgM2, 110), 15, 2000);
+  const isLowThrust =
+    rawInput.propulsionMode === "electric"
+      ? true
+      : rawInput.propulsionMode === "impulsive"
+        ? false
+        : ispSec >= 900;
 
   const incRad = inclinationDeg * DEG2RAD;
   const raanRad = raanDeg * DEG2RAD;
@@ -920,9 +1064,37 @@ export function calculateOrbit(rawInput = {}) {
     dv2KmS = dv2CoplanarKmS;
   }
   const dvTotalKmS = dv1KmS + dv2KmS;
-  const propellantMassFraction = 1 - Math.exp(-(dvTotalKmS * 1000) / (ispSec * G0_MS2));
+
+  // Edelbaum Continuous Low-Thrust Spiral Transfer (valid for Hall / Ion electric thrusters)
+  const vInitCircEq = Math.sqrt(EARTH.MU / aKm);
+  const edelbaumCosArg = Math.min(Math.PI, 0.5 * Math.PI * deltaIncRad);
+  const edelbaumDvKmS = Math.sqrt(
+    Math.max(
+      0,
+      vInitCircEq * vInitCircEq +
+        vTargetCirc * vTargetCirc -
+        2 * vInitCircEq * vTargetCirc * Math.cos(edelbaumCosArg)
+    )
+  );
+
+  const activeDvKmS = isLowThrust ? edelbaumDvKmS : dvTotalKmS;
+  const impulsivePropellantFraction = 1 - Math.exp(-(dvTotalKmS * 1000) / (ispSec * G0_MS2));
+  const propellantMassFraction = 1 - Math.exp(-(activeDvKmS * 1000) / (ispSec * G0_MS2));
   const propellantKgPerTon = propellantMassFraction * 1000;
+  const propellantMassKg = spacecraftMassKg * propellantMassFraction;
+  const thrustNewton = thrustMN / 1000;
+  const spiralTransferSec = (propellantMassKg * ispSec * G0_MS2) / Math.max(1e-5, thrustNewton);
+  const spiralTransferDays = spiralTransferSec / EARTH.SOLAR_DAY;
   const transferTimeSec = Math.PI * Math.sqrt(Math.pow(aTransferKm, 3) / EARTH.MU);
+
+  const drag = estimateAtmosphericDrag({
+    perigeeAltKm,
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    periodSec,
+    meanMotionRadPerSec,
+    ballisticCoeffKgM2
+  });
 
   const regime = classifyOrbit({
     perigeeAltKm,
@@ -983,11 +1155,16 @@ export function calculateOrbit(rawInput = {}) {
       apsidalRotationDegPerDay,
       isSunSync: Math.abs(nodalPrecessionDegPerDay - 0.9856) < 0.08
     },
+    drag,
     hohmann: {
+      isLowThrust,
+      propulsionMode: isLowThrust ? "electric" : "impulsive",
       targetAltKm,
       targetInclinationDeg,
       planeChangeDeg,
       ispSec,
+      spacecraftMassKg,
+      thrustMN,
       targetRadiusKm: rTargetKm,
       transferSemiMajorAxisKm: aTransferKm,
       transferEccentricity: eTransfer,
@@ -996,10 +1173,15 @@ export function calculateOrbit(rawInput = {}) {
       dv1KmS,
       dv2KmS,
       dvTotalKmS,
+      edelbaumDvKmS,
+      activeDvKmS,
       dvCoplanarKmS,
       planeChangePenaltyKmS: Math.max(0, dvTotalKmS - dvCoplanarKmS),
+      impulsivePropellantFraction,
       propellantMassFraction,
       propellantKgPerTon,
+      propellantMassKg,
+      spiralTransferDays,
       transferTimeMin: transferTimeSec / 60,
       transferTimeHours: transferTimeSec / 3600
     }
@@ -1209,4 +1391,164 @@ export function generateEphemerisCSV(orbitResult, startUtcMs = Date.now(), numOr
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Check whether two ECI positions [km] have unobstructed inter-satellite line-of-sight (ISL) above Earth + tangent Grazing alt
+ */
+export function checkEarthLineOfSight(r1EciKm, r2EciKm, tangentAltKm = 80) {
+  const dx = r2EciKm[0] - r1EciKm[0];
+  const dy = r2EciKm[1] - r1EciKm[1];
+  const dz = r2EciKm[2] - r1EciKm[2];
+  const distSq = dx * dx + dy * dy + dz * dz;
+  const rangeKm = Math.sqrt(distSq);
+  if (distSq < 1e-6) return { rangeKm: 0, unobstructed: true, minTangentAltKm: Math.hypot(...r1EciKm) - EARTH.R_EQ };
+
+  const t = clamp(-(r1EciKm[0] * dx + r1EciKm[1] * dy + r1EciKm[2] * dz) / distSq, 0, 1);
+  const cx = r1EciKm[0] + t * dx;
+  const cy = r1EciKm[1] + t * dy;
+  const cz = r1EciKm[2] + t * dz;
+  const closestRadiusKm = Math.hypot(cx, cy, cz);
+  const minTangentAltKm = closestRadiusKm - EARTH.R_EQ;
+  return {
+    rangeKm,
+    unobstructed: closestRadiusKm >= EARTH.R_EQ + tangentAltKm,
+    minTangentAltKm
+  };
+}
+
+/**
+ * Generate CCSDS OEM 2.0 (Orbit Ephemeris Message) standard text from an evaluator or orbitResult
+ */
+export function generateCCSDS_OEM(
+  orbitResult,
+  {
+    objectName = "EARTH-ORBIT-SAT",
+    objectId = "2026-001A",
+    refFrame = "EME2000",
+    startUtcMs = Date.now(),
+    numOrbits = 2.0,
+    steps = 160,
+    evalStateAt = null
+  } = {}
+) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const { periodSec, meanMotionRadPerSec } = orbitResult.kinematics;
+  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raan0 = raanDeg * DEG2RAD;
+  const argp0 = argPerigeeDeg * DEG2RAD;
+  const M0 = meanAnomalyDeg * DEG2RAD;
+  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+
+  const totalSec = numOrbits * periodSec;
+  const startIso = new Date(startUtcMs).toISOString().replace("Z", "");
+  const stopIso = new Date(startUtcMs + totalSec * 1000).toISOString().replace("Z", "");
+  const nowIso = new Date().toISOString().replace("Z", "");
+
+  const out = [
+    "CCSDS_OEM_VERS = 2.0",
+    `CREATION_DATE  = ${nowIso}`,
+    "ORIGINATOR     = EARTH_ORBIT_LAB",
+    "",
+    "META_START",
+    `OBJECT_NAME          = ${objectName}`,
+    `OBJECT_ID            = ${objectId}`,
+    "CENTER_NAME          = EARTH",
+    `REF_FRAME            = ${refFrame}`,
+    "TIME_SYSTEM          = UTC",
+    `START_TIME           = ${startIso}`,
+    `STOP_TIME            = ${stopIso}`,
+    "META_STOP",
+    ""
+  ];
+
+  for (let i = 0; i <= steps; i++) {
+    const dt = (i / steps) * totalSec;
+    const curDate = new Date(startUtcMs + dt * 1000);
+    let rEci;
+    let vEci;
+    if (evalStateAt) {
+      const st = evalStateAt(curDate);
+      rEci = st.rEciKm;
+      vEci = st.vEciKmS;
+    } else {
+      const M = M0 + meanMotionRadPerSec * dt;
+      const E = solveKepler(M, e);
+      const nuRad = trueFromEccentric(E, e);
+      const pv = keplerianToECI({
+        aKm,
+        e,
+        incRad,
+        raanRad: raan0 + raanDot * dt,
+        argPerigeeRad: argp0 + argpDot * dt,
+        nuRad
+      });
+      rEci = pv.rEci;
+      vEci = pv.vEci;
+    }
+    const epochStr = curDate.toISOString().replace("Z", "");
+    out.push(
+      `${epochStr}  ${rEci[0].toFixed(6)}  ${rEci[1].toFixed(6)}  ${rEci[2].toFixed(6)}  ${vEci[0].toFixed(
+        6
+      )}  ${vEci[1].toFixed(6)}  ${vEci[2].toFixed(6)}`
+    );
+  }
+
+  return out.join("\n") + "\n";
+}
+
+/**
+ * Generate iCalendar (.ics) schedule file for predicted ground station passes
+ */
+export function generatePassCalendarICS(passes, { satName = "卫星", stationName = "地面站" } = {}) {
+  const fmtIcsUtc = ms =>
+    new Date(ms)
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z");
+
+  const nowStamp = fmtIcsUtc(Date.now());
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Earth Orbit Lab//Pass Prediction//CN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH"
+  ];
+
+  passes.forEach((p, idx) => {
+    const visTag = p.opticalVisible ? "[肉眼可见] " : "";
+    const summary = `${visTag}${satName} 过境 ${stationName} (峰值 ${p.maxElevationDeg.toFixed(1)}°)`;
+    const desc =
+      `入境方位角: ${Math.round(p.aosAzimuthDeg)}°\\n` +
+      `峰值仰角 TCA: ${p.maxElevationDeg.toFixed(1)}° (斜距 ${Math.round(p.minRangeKm)} km)\\n` +
+      `出境方位角: ${Math.round(p.losAzimuthDeg)}°\\n` +
+      `持续时长: ${p.durationSec} 秒` +
+      (p.opticalVisible ? "\\n光学条件: 地面晨昏/夜空且卫星受阳光直射，适合肉眼/望远镜观测" : "");
+
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:pass-${p.aosUtcMs}-${idx}@earth-orbit-lab.pages.dev`,
+      `DTSTAMP:${nowStamp}`,
+      `DTSTART:${fmtIcsUtc(p.aosUtcMs)}`,
+      `DTEND:${fmtIcsUtc(p.losUtcMs)}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${desc}`,
+      `LOCATION:${stationName}`,
+      "END:VEVENT"
+    );
+  });
+
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
 }

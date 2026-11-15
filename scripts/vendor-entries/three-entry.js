@@ -13,6 +13,8 @@ export {
   BoxGeometry,
   PlaneGeometry,
   RingGeometry,
+  CylinderGeometry,
+  ConeGeometry,
   BufferGeometry,
   Float32BufferAttribute,
   ShaderMaterial,
@@ -26,12 +28,15 @@ export {
   DirectionalLight,
   AmbientLight,
   Vector3,
+  Matrix4,
+  Quaternion,
   Color,
   AdditiveBlending,
   BackSide,
   DoubleSide,
   LinearFilter,
   RepeatWrapping,
-  ClampToEdgeWrapping
+  ClampToEdgeWrapping,
+  DynamicDrawUsage
 } from "three";
 export { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";

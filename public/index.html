@@ -1,19 +1,19 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#050914" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化平台（Earth Orbit Lab）：支持 Three.js WebGL 真实地球日夜灯光渲染、CelesTrak SGP4 实时星历追踪、WGS-84 大地坐标、异面霍曼变轨推进剂预算、Walker 星座覆盖与地面站 24h 过境预报。"
+    content="地球卫星轨道计算与测控可视化平台（Earth Orbit Lab v3.0）：支持 Three.js WebGL 真实地球日夜灯光渲染、全链路 CelesTrak SGP4 星历递推、WGS-84 大地坐标、脉冲霍曼与电推进 Edelbaum 异面变轨、大气阻力寿命估算、Walker 星座与地面站肉眼可见过境预报。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab" />
+  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab v3.0" />
   <meta
     property="og:description"
-    content="WebGL 真实地球材质与晨昏线 · CelesTrak 实时在轨卫星 SGP4 追踪 · 异面变轨 Δv 与推进剂估算 · Walker 星座与地面站过境预报。"
+    content="WebGL 真实日夜地球 · 全链路 SGP4 实时追踪 · 霍曼/电推异面变轨与阻力衰减 · 肉眼过境预报与科研双主题。"
   />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -21,357 +21,510 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="bg-grid"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">
         <svg viewBox="0 0 36 36" fill="none">
-          <circle cx="18" cy="18" r="7" stroke="#38bdf8" stroke-width="2" fill="rgba(56,189,248,0.18)" />
+          <circle cx="18" cy="18" r="7.2" stroke="currentColor" stroke-width="2" fill="rgba(56,189,248,0.16)" />
           <ellipse cx="18" cy="18" rx="15" ry="6.5" transform="rotate(-28 18 18)" stroke="#a78bfa" stroke-width="1.8" />
-          <circle cx="29.5" cy="12" r="2.6" fill="#facc15" />
+          <circle cx="29.5" cy="12" r="2.7" fill="#facc15" />
         </svg>
       </div>
       <div>
-        <h1>地球卫星轨道计算与测控可视化平台</h1>
-        <p class="subtitle">WebGL 真实日夜地球 · CelesTrak TLE / SGP4 实时追踪 · 异面变轨与 Walker 星座测控分析</p>
+        <div class="brand-title-row">
+          <h1>地球卫星轨道计算与测控平台</h1>
+          <span class="version-tag">v3.0</span>
+        </div>
+        <p class="subtitle">WebGL 真实地球 · 全链路 SGP4 递推 · 脉冲/电推异面机动与测控过境分析</p>
       </div>
     </div>
+
     <div class="topbar-meta">
-      <span id="utcClockBadge" class="pill pill-mono" title="当前仿真世界协调时 (UTC)">UTC —</span>
-      <button type="button" id="syncNowBtn" class="btn-small" title="将仿真时钟重置为当前真实世界 UTC 时刻">
-        ⏱ 同步 UTC
+      <div class="clock-cluster">
+        <button
+          type="button"
+          id="utcClockBadge"
+          class="pill pill-mono pill-clickable"
+          title="点击一键切换 UTC 世界协调时 / UTC+8 北京时间"
+        >
+          UTC —
+        </button>
+        <button type="button" id="syncNowBtn" class="btn-small" title="将仿真时钟重置为当前真实时刻">
+          ⏱ 同步当前
+        </button>
+      </div>
+
+      <div class="status-capsule">
+        <span id="eclipseBadge" class="pill pill-amber">☀ 阳照区</span>
+        <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
+        <span id="edgeBadge" class="pill pill-emerald">
+          <i class="pulse-dot" aria-hidden="true"></i>
+          <span id="edgeBadgeText">Edge 检测中</span>
+        </span>
+      </div>
+
+      <button
+        type="button"
+        id="themeToggleBtn"
+        class="btn-small btn-theme"
+        title="切换深空测控暗色主题 / 科研论文白底印刷主题"
+      >
+        ☀ 科研白底
       </button>
-      <span id="eclipseBadge" class="pill pill-amber">☀ 阳照区</span>
-      <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
-      <span id="edgeBadge" class="pill pill-emerald">Edge API 检测中…</span>
-      <button type="button" id="exportCsvBtn" class="btn-small" title="导出未来 2 个周期的 ECI 与 WGS-84 星历 CSV 表格">
-        📥 导出星历 CSV
-      </button>
-      <button type="button" id="exportPngBtn" class="btn-small" title="下载高清 3D 轨道与星下点双视图快照 PNG">
-        📷 导出快照
-      </button>
-      <button type="button" id="shareUrlBtn" class="btn-share" title="复制包含当前轨道参数的分享链接">
-        🔗 复制分享链接
-      </button>
+
+      <div class="dropdown-wrap" id="exportMenuWrap">
+        <button
+          type="button"
+          id="exportMenuBtn"
+          class="btn-share"
+          aria-expanded="false"
+          aria-haspopup="menu"
+        >
+          📤 导出与分享 ▾
+        </button>
+        <div id="exportDropdown" class="dropdown-menu hidden" role="menu">
+          <button type="button" id="shareUrlBtn" class="dropdown-item" role="menuitem">
+            <span>🔗 复制完整状态分享链接</span>
+            <small>URL 参数</small>
+          </button>
+          <button type="button" id="exportPngBtn" class="dropdown-item" role="menuitem">
+            <span>📷 导出高清双视图科研快照</span>
+            <small>1600×900 PNG</small>
+          </button>
+          <div class="dropdown-divider"></div>
+          <button type="button" id="exportCsvBtn" class="dropdown-item" role="menuitem">
+            <span>📥 导出双周期三维星历表</span>
+            <small>CSV 表格</small>
+          </button>
+          <button type="button" id="exportOemBtn" class="dropdown-item" role="menuitem">
+            <span>📄 导出国际标准星历报文</span>
+            <small>CCSDS OEM 2.0</small>
+          </button>
+          <button type="button" id="exportIcsBtn" class="dropdown-item" role="menuitem">
+            <span>📅 导出 24h 测站过境观测提醒</span>
+            <small>iCal .ics</small>
+          </button>
+        </div>
+      </div>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left Column: Controls -->
-    <aside class="panel controls-panel" aria-label="轨道参数与测控控制面板">
-      <section class="panel-section">
-        <div class="section-header">
-          <h2>卫星轨道来源</h2>
-          <div class="segmented" role="tablist" aria-label="卫星数据源切换">
-            <button
-              type="button"
-              id="sourcePresetBtn"
-              role="tab"
-              aria-selected="true"
-              class="seg-btn active"
-            >
-              经典预设
-            </button>
-            <button
-              type="button"
-              id="sourceTleBtn"
-              role="tab"
-              aria-selected="false"
-              class="seg-btn"
-            >
-              🛰 实时 TLE (SGP4)
-            </button>
-          </div>
-        </div>
-
-        <!-- Tab 1: Classical Presets -->
-        <div id="sourcePresetGroup" class="input-group-stack">
-          <div id="presetList" class="preset-grid"></div>
-          <p id="presetDesc" class="preset-desc"></p>
-        </div>
-
-        <!-- Tab 2: Live CelesTrak TLE / Custom SGP4 -->
-        <div id="sourceTleGroup" class="input-group-stack hidden">
-          <div class="field">
-            <label for="liveTleSelect">选择在轨航天器（Cloudflare 边缘代理 CelesTrak）</label>
-            <div class="inline-row">
-              <select id="liveTleSelect" class="select-full"></select>
-              <button type="button" id="fetchLiveTleBtn" class="btn-small active">📡 拉取实时星历</button>
-            </div>
-          </div>
-          <div class="field">
-            <div class="field-top">
-              <label for="customCatnrInput">或按 NORAD 编号查询</label>
-              <div class="inline-row">
-                <div class="num-wrap">
-                  <input type="number" id="customCatnrInput" min="1" max="999999" placeholder="25544" value="25544" />
-                </div>
-                <button type="button" id="fetchCatnrBtn" class="btn-small">查询</button>
-              </div>
-            </div>
-          </div>
-          <div class="field">
-            <label for="tleTextarea">两行轨道根数（支持直接粘贴 2 行或 3 行 TLE）</label>
-            <textarea id="tleTextarea" class="tle-textarea" rows="3" spellcheck="false"></textarea>
-          </div>
-          <button type="button" id="applyTleBtn" class="btn-edge">
-            ⚡ SGP4 解算当前 UTC 轨道状态
-          </button>
-          <div id="tleStatusOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
-        </div>
-      </section>
-
-      <section class="panel-section">
-        <div class="section-header">
-          <h2>轨道根数输入</h2>
-          <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
-            <button
-              type="button"
-              id="modeAltBtn"
-              role="tab"
-              aria-selected="true"
-              aria-controls="altInputsGroup"
-              class="seg-btn active"
-            >
-              近/远地点高度
-            </button>
-            <button
-              type="button"
-              id="modeKepBtn"
-              role="tab"
-              aria-selected="false"
-              aria-controls="kepInputsGroup"
-              class="seg-btn"
-            >
-              半长轴 / 偏心率
-            </button>
-          </div>
-        </div>
-
-        <!-- Mode: Altitudes -->
-        <div id="altInputsGroup" class="input-group-stack" role="tabpanel" aria-labelledby="modeAltBtn">
-          <div class="field">
-            <div class="field-top">
-              <label for="perigeeAlt">近地点高度 h<sub>p</sub> <small class="scale-tag">对数滑块</small></label>
-              <div class="num-wrap">
-                <input type="number" id="perigeeAlt" min="80" max="400000" step="1" value="408" />
-                <span>km</span>
-              </div>
-            </div>
-            <input
-              type="range"
-              id="perigeeAltRange"
-              min="0"
-              max="1000"
-              step="1"
-              value="169"
-              aria-label="近地点高度对数调节滑块"
-            />
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="apogeeAlt">远地点高度 h<sub>a</sub> <small class="scale-tag">对数滑块</small></label>
-              <div class="num-wrap">
-                <input type="number" id="apogeeAlt" min="80" max="400000" step="1" value="418" />
-                <span>km</span>
-              </div>
-            </div>
-            <input
-              type="range"
-              id="apogeeAltRange"
-              min="0"
-              max="1000"
-              step="1"
-              value="172"
-              aria-label="远地点高度对数调节滑块"
-            />
-          </div>
-        </div>
-
-        <!-- Mode: Kepler a & e -->
-        <div id="kepInputsGroup" class="input-group-stack hidden" role="tabpanel" aria-labelledby="modeKepBtn">
-          <div class="field">
-            <div class="field-top">
-              <label for="semiMajorAxis">半长轴 a <small class="scale-tag">对数滑块</small></label>
-              <div class="num-wrap">
-                <input type="number" id="semiMajorAxis" min="6460" max="406000" step="1" value="6791.1" />
-                <span>km</span>
-              </div>
-            </div>
-            <input
-              type="range"
-              id="semiMajorAxisRange"
-              min="0"
-              max="1000"
-              step="1"
-              value="12"
-              aria-label="半长轴对数调节滑块"
-            />
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="eccentricity">偏心率 e</label>
-              <div class="num-wrap">
-                <input type="number" id="eccentricity" min="0" max="0.95" step="0.0005" value="0.0007" />
-                <span>—</span>
-              </div>
-            </div>
-            <input type="range" id="eccentricityRange" min="0" max="0.95" step="0.0005" value="0.0007" />
-          </div>
-        </div>
-
-        <!-- Orientation Angles -->
-        <div class="input-group-stack">
-          <div class="field">
-            <div class="field-top">
-              <label for="inclination">轨道倾角 i</label>
-              <div class="num-wrap">
-                <input type="number" id="inclination" min="0" max="180" step="0.01" value="51.64" />
-                <span>°</span>
-              </div>
-            </div>
-            <input type="range" id="inclinationRange" min="0" max="180" step="0.05" value="51.64" />
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="raan">升交点赤经 Ω</label>
-              <div class="num-wrap">
-                <input type="number" id="raan" min="0" max="360" step="0.1" value="45" />
-                <span>°</span>
-              </div>
-            </div>
-            <input type="range" id="raanRange" min="0" max="360" step="0.5" value="45" />
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="argPerigee">近地点幅角 ω</label>
-              <div class="num-wrap">
-                <input type="number" id="argPerigee" min="0" max="360" step="0.1" value="30" />
-                <span>°</span>
-              </div>
-            </div>
-            <input type="range" id="argPerigeeRange" min="0" max="360" step="0.5" value="30" />
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="trueAnomaly">真近点角 ν（当前位置）</label>
-              <div class="num-wrap">
-                <input type="number" id="trueAnomaly" min="0" max="360" step="0.1" value="25" />
-                <span>°</span>
-              </div>
-            </div>
-            <input type="range" id="trueAnomalyRange" min="0" max="360" step="0.5" value="25" />
-          </div>
-        </div>
-      </section>
-
-      <section class="panel-section">
-        <div class="section-header">
-          <h2>地面测控站与 Walker 星座</h2>
-          <span class="hint">点击 2D 地图可自定义选站</span>
-        </div>
-        <div class="field">
-          <label for="stationSelect">当前测控地面站</label>
-          <select id="stationSelect" class="select-full"></select>
-        </div>
-        <div class="field">
-          <div class="field-top">
-            <label for="minElevation">最低通信仰角门限 ε<sub>min</sub></label>
-            <div class="num-wrap">
-              <input type="number" id="minElevation" min="0" max="45" step="1" value="10" />
-              <span>°</span>
-            </div>
-          </div>
-          <input type="range" id="minElevationRange" min="0" max="45" step="1" value="10" />
-        </div>
-        <div class="field">
-          <label for="walkerSelect">Walker Delta 多星星座仿真叠加</label>
-          <select id="walkerSelect" class="select-full"></select>
-        </div>
-        <div id="stationLiveReadout" class="station-readout">测站状态计算中…</div>
-      </section>
-
-      <section class="panel-section">
-        <div class="section-header">
-          <h2>异面霍曼变轨与推进剂估算</h2>
-          <button type="button" id="matchIncBtn" class="btn-small" title="将目标倾角设为与当前轨道一致（共面变轨）">
-            设为共面
-          </button>
-        </div>
-        <div class="field">
-          <div class="field-top">
-            <label for="targetAlt">目标圆轨道高度 h<sub>target</sub> <small class="scale-tag">对数滑块</small></label>
-            <div class="num-wrap">
-              <input type="number" id="targetAlt" min="100" max="400000" step="10" value="35786" />
-              <span>km</span>
-            </div>
-          </div>
-          <input
-            type="range"
-            id="targetAltRange"
-            min="0"
-            max="1000"
-            step="1"
-            value="709"
-            aria-label="目标圆轨道高度对数调节滑块"
-          />
-        </div>
-        <div class="field">
-          <div class="field-top">
-            <label for="targetInclination">目标轨道倾角 i<sub>target</sub></label>
-            <div class="num-wrap">
-              <input type="number" id="targetInclination" min="0" max="180" step="0.1" value="0" />
-              <span>°</span>
-            </div>
-          </div>
-          <input type="range" id="targetInclinationRange" min="0" max="180" step="0.5" value="0" />
-        </div>
-        <div class="field">
-          <label for="ispSelect">推进系统比冲 I<sub>sp</sub></label>
-          <select id="ispSelect" class="select-full">
-            <option value="220">单组元肼姿轨控发动机 (Isp = 220 s)</option>
-            <option value="315" selected>双组元远地点液体发动机 (Isp = 315 s)</option>
-            <option value="350">液氧煤油上面级 (Isp = 350 s)</option>
-            <option value="445">液氢液氧高能上面级 (Isp = 445 s)</option>
-            <option value="1650">霍尔电推进系统 (Isp = 1650 s)</option>
-          </select>
-        </div>
-        <label class="checkbox-row" for="showTransferToggle">
-          <input type="checkbox" id="showTransferToggle" checked />
-          <span>在 3D 视图同屏显示转移椭圆与目标圆轨道</span>
-        </label>
-        <button type="button" id="edgeVerifyBtn" class="btn-edge">
-          调用 Cloudflare Edge API 校核计算
+    <!-- Left Cockpit Workbench (Ordered second on mobile so Earth visualizers stay above the fold) -->
+    <aside class="panel controls-panel" aria-label="航天器轨道与测控工作台">
+      <div class="workbench-tabs" role="tablist" aria-label="控制工作台模块切换">
+        <button
+          type="button"
+          id="wbTabOrbitBtn"
+          role="tab"
+          aria-selected="true"
+          class="wb-tab active"
+          data-wb="orbit"
+        >
+          🛰 轨道设定
         </button>
-        <div id="edgeVerifyOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
-      </section>
+        <button
+          type="button"
+          id="wbTabStationBtn"
+          role="tab"
+          aria-selected="false"
+          class="wb-tab"
+          data-wb="station"
+        >
+          📡 测控与星座
+        </button>
+        <button
+          type="button"
+          id="wbTabManeuverBtn"
+          role="tab"
+          aria-selected="false"
+          class="wb-tab"
+          data-wb="maneuver"
+        >
+          🚀 机动与阻力
+        </button>
+      </div>
+
+      <!-- WORKBENCH PANE 1: ORBIT DESIGN & LIVE TLE -->
+      <div id="wbPaneOrbit" class="wb-pane">
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>卫星轨道来源</h2>
+            <div class="segmented" role="tablist" aria-label="卫星数据源切换">
+              <button
+                type="button"
+                id="sourcePresetBtn"
+                role="tab"
+                aria-selected="true"
+                class="seg-btn active"
+              >
+                经典预设
+              </button>
+              <button
+                type="button"
+                id="sourceTleBtn"
+                role="tab"
+                aria-selected="false"
+                class="seg-btn"
+              >
+                🛰 实时 TLE (SGP4)
+              </button>
+            </div>
+          </div>
+
+          <!-- Classical Presets -->
+          <div id="sourcePresetGroup" class="input-group-stack">
+            <div id="presetList" class="preset-grid"></div>
+            <p id="presetDesc" class="preset-desc"></p>
+          </div>
+
+          <!-- Live CelesTrak TLE / Custom SGP4 -->
+          <div id="sourceTleGroup" class="input-group-stack hidden">
+            <div class="field">
+              <label for="liveTleSelect">在轨航天器目录（Cloudflare 边缘缓存 CelesTrak）</label>
+              <div class="inline-row">
+                <select id="liveTleSelect" class="select-full"></select>
+                <button type="button" id="fetchLiveTleBtn" class="btn-small active">📡 同步</button>
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-top">
+                <label for="customCatnrInput">按 NORAD 编号检索</label>
+                <div class="inline-row">
+                  <div class="num-wrap">
+                    <input type="number" id="customCatnrInput" min="1" max="999999" placeholder="25544" value="25544" />
+                  </div>
+                  <button type="button" id="fetchCatnrBtn" class="btn-small">查询</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="tleTextarea">两行根数报文（支持粘贴 2/3 行 TLE，全链路 SGP4 递推）</label>
+              <textarea id="tleTextarea" class="tle-textarea" rows="3" spellcheck="false"></textarea>
+            </div>
+            <button type="button" id="applyTleBtn" class="btn-edge">
+              ⚡ 全链路 SGP4 解算轨道与过境
+            </button>
+            <div id="tleStatusOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>轨道根数调节</h2>
+            <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
+              <button
+                type="button"
+                id="modeAltBtn"
+                role="tab"
+                aria-selected="true"
+                aria-controls="altInputsGroup"
+                class="seg-btn active"
+              >
+                近/远地点高度
+              </button>
+              <button
+                type="button"
+                id="modeKepBtn"
+                role="tab"
+                aria-selected="false"
+                aria-controls="kepInputsGroup"
+                class="seg-btn"
+              >
+                半长轴 / 偏心率
+              </button>
+            </div>
+          </div>
+
+          <!-- Mode: Altitudes -->
+          <div id="altInputsGroup" class="input-group-stack" role="tabpanel" aria-labelledby="modeAltBtn">
+            <div class="field">
+              <div class="field-top">
+                <label for="perigeeAlt">近地点高度 h<sub>p</sub> <small class="scale-tag">对数刻度</small></label>
+                <div class="num-wrap">
+                  <input type="number" id="perigeeAlt" min="80" max="400000" step="1" value="408" />
+                  <span>km</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                id="perigeeAltRange"
+                min="0"
+                max="1000"
+                step="1"
+                value="169"
+                aria-label="近地点高度对数调节滑块"
+              />
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="apogeeAlt">远地点高度 h<sub>a</sub> <small class="scale-tag">对数刻度</small></label>
+                <div class="num-wrap">
+                  <input type="number" id="apogeeAlt" min="80" max="400000" step="1" value="418" />
+                  <span>km</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                id="apogeeAltRange"
+                min="0"
+                max="1000"
+                step="1"
+                value="172"
+                aria-label="远地点高度对数调节滑块"
+              />
+            </div>
+
+            <div class="anchor-chips" aria-label="典型轨道高度快捷锚点">
+              <span class="anchor-hint">圆轨锚点：</span>
+              <button type="button" class="chip-btn" data-alt-snap="400">LEO 400</button>
+              <button type="button" class="chip-btn" data-alt-snap="705">SSO 705</button>
+              <button type="button" class="chip-btn" data-alt-snap="20180">MEO 20180</button>
+              <button type="button" class="chip-btn" data-alt-snap="35786">GEO 35786</button>
+            </div>
+          </div>
+
+          <!-- Mode: Kepler a & e -->
+          <div id="kepInputsGroup" class="input-group-stack hidden" role="tabpanel" aria-labelledby="modeKepBtn">
+            <div class="field">
+              <div class="field-top">
+                <label for="semiMajorAxis">半长轴 a <small class="scale-tag">对数刻度</small></label>
+                <div class="num-wrap">
+                  <input type="number" id="semiMajorAxis" min="6460" max="406000" step="1" value="6791.1" />
+                  <span>km</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                id="semiMajorAxisRange"
+                min="0"
+                max="1000"
+                step="1"
+                value="12"
+                aria-label="半长轴对数调节滑块"
+              />
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="eccentricity">偏心率 e</label>
+                <div class="num-wrap">
+                  <input type="number" id="eccentricity" min="0" max="0.95" step="0.0005" value="0.0007" />
+                  <span>—</span>
+                </div>
+              </div>
+              <input type="range" id="eccentricityRange" min="0" max="0.95" step="0.0005" value="0.0007" />
+            </div>
+          </div>
+
+          <!-- Orientation Angles -->
+          <div class="input-group-stack">
+            <div class="field">
+              <div class="field-top">
+                <label for="inclination">轨道倾角 i</label>
+                <div class="num-wrap">
+                  <input type="number" id="inclination" min="0" max="180" step="0.01" value="51.64" />
+                  <span>°</span>
+                </div>
+              </div>
+              <input type="range" id="inclinationRange" min="0" max="180" step="0.05" value="51.64" />
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="raan">升交点赤经 Ω</label>
+                <div class="num-wrap">
+                  <input type="number" id="raan" min="0" max="360" step="0.1" value="45" />
+                  <span>°</span>
+                </div>
+              </div>
+              <input type="range" id="raanRange" min="0" max="360" step="0.5" value="45" />
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="argPerigee">近地点幅角 ω</label>
+                <div class="num-wrap">
+                  <input type="number" id="argPerigee" min="0" max="360" step="0.1" value="30" />
+                  <span>°</span>
+                </div>
+              </div>
+              <input type="range" id="argPerigeeRange" min="0" max="360" step="0.5" value="30" />
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="trueAnomaly">真近点角 ν（当前位置）</label>
+                <div class="num-wrap">
+                  <input type="number" id="trueAnomaly" min="0" max="360" step="0.1" value="25" />
+                  <span>°</span>
+                </div>
+              </div>
+              <input type="range" id="trueAnomalyRange" min="0" max="360" step="0.5" value="25" />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- WORKBENCH PANE 2: GROUND STATIONS & WALKER CONSTELLATION -->
+      <div id="wbPaneStation" class="wb-pane hidden">
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>地面测控站配置</h2>
+            <button
+              type="button"
+              id="pickMapStationBtn"
+              class="btn-small"
+              title="开启后点击右侧 2D 地图任意坐标即可放置自定义地面站（避免触屏滑动误触）"
+            >
+              📍 图上取点选站
+            </button>
+          </div>
+
+          <div class="field">
+            <label for="stationSelect">当前测控地面站（点击 2D 地图台站锚点也可直接切换）</label>
+            <select id="stationSelect" class="select-full"></select>
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="minElevation">最低通信仰角门限 ε<sub>min</sub></label>
+              <div class="num-wrap">
+                <input type="number" id="minElevation" min="0" max="45" step="1" value="10" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="minElevationRange" min="0" max="45" step="1" value="10" />
+          </div>
+
+          <div id="stationLiveReadout" class="station-readout">测站实时视线计算中…</div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>Walker-δ 星座组网仿真</h2>
+          </div>
+          <div class="field">
+            <label for="walkerSelect">多层轨道面星座构型 (T / P / F)</label>
+            <select id="walkerSelect" class="select-full"></select>
+          </div>
+          <p class="preset-desc">
+            星座叠加模式下，3D 地球与 2D 地图将实时渲染全部轨道面卫星，并统计当前地面站的瞬时可见重数覆盖。
+          </p>
+        </section>
+      </div>
+
+      <!-- WORKBENCH PANE 3: MANEUVER (IMPULSIVE + EDELBAUM ELECTRIC) & ATMOSPHERIC DRAG -->
+      <div id="wbPaneManeuver" class="wb-pane hidden">
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>异面变轨与推进系统预算</h2>
+            <button type="button" id="matchIncBtn" class="btn-small" title="将目标倾角同步为当前轨道倾角（共面变轨）">
+              设为共面
+            </button>
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="targetAlt">目标圆轨道高度 h<sub>target</sub> <small class="scale-tag">对数刻度</small></label>
+              <div class="num-wrap">
+                <input type="number" id="targetAlt" min="100" max="400000" step="10" value="35786" />
+                <span>km</span>
+              </div>
+            </div>
+            <input
+              type="range"
+              id="targetAltRange"
+              min="0"
+              max="1000"
+              step="1"
+              value="709"
+              aria-label="目标圆轨道高度对数调节滑块"
+            />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="targetInclination">目标轨道倾角 i<sub>target</sub></label>
+              <div class="num-wrap">
+                <input type="number" id="targetInclination" min="0" max="180" step="0.1" value="51.6" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="targetInclinationRange" min="0" max="180" step="0.5" value="51.6" />
+          </div>
+
+          <div class="field">
+            <label for="ispSelect">推进系统与变轨动力学体制</label>
+            <select id="ispSelect" class="select-full">
+              <option value="220">单组元肼姿轨控脉冲 (Isp = 220 s · 双脉冲霍曼)</option>
+              <option value="315" selected>双组元远地点液体机 (Isp = 315 s · 双脉冲霍曼)</option>
+              <option value="350">液氧煤油/甲烷上面级 (Isp = 350 s · 双脉冲霍曼)</option>
+              <option value="445">液氢液氧高能上面级 (Isp = 445 s · 双脉冲霍曼)</option>
+              <option value="1650">霍尔电推进系统 (Isp = 1650 s · Edelbaum 小推力螺旋)</option>
+              <option value="3200">离子电推进系统 (Isp = 3200 s · Edelbaum 小推力螺旋)</option>
+            </select>
+          </div>
+
+          <div id="electricParamsGroup" class="electric-params hidden">
+            <div class="field-top">
+              <label for="spacecraftMass">整星初始湿重 m<sub>0</sub></label>
+              <div class="num-wrap">
+                <input type="number" id="spacecraftMass" min="10" max="100000" step="50" value="1000" />
+                <span>kg</span>
+              </div>
+            </div>
+            <div class="field-top">
+              <label for="thrustMN">电推力器额定推力 F</label>
+              <div class="num-wrap">
+                <input type="number" id="thrustMN" min="5" max="10000" step="10" value="200" />
+                <span>mN</span>
+              </div>
+            </div>
+          </div>
+
+          <label class="checkbox-row" for="showTransferToggle">
+            <input type="checkbox" id="showTransferToggle" checked />
+            <span>在 3D 视图同屏渲染转移轨道与目标圆轨</span>
+          </label>
+
+          <button type="button" id="edgeVerifyBtn" class="btn-edge">
+            ⚡ 调用 Cloudflare Edge API 校核计算
+          </button>
+          <div id="edgeVerifyOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-header">
+            <h2>高层大气阻力与轨道寿命估算</h2>
+          </div>
+          <dl class="kv-list" id="dragSummaryList"></dl>
+        </section>
+      </div>
     </aside>
 
-    <!-- Center & Right Column: Visualizers + Telemetry -->
+    <!-- Main Visualizer & Telemetry Stage -->
     <section class="main-stage">
-      <!-- Top Visualizers Row -->
       <div class="viz-grid">
         <div class="panel viz-card">
           <div class="viz-header">
             <div>
               <h2>三维地心惯性系轨道视图 (ECI 3D)</h2>
-              <span class="hint">拖拽旋转地球 · 滚轮缩放 · 支持真实日夜城市灯光与三维变轨椭圆叠加</span>
+              <span class="hint">拖拽旋转地球 · 滚轮缩放 · 真实日夜灯光与三维转移轨迹</span>
             </div>
             <div class="sim-controls">
               <div class="segmented" role="tablist" aria-label="三维渲染引擎切换">
-                <button type="button" id="renderWebglBtn" class="seg-btn active">WebGL 真实地球</button>
+                <button type="button" id="renderWebglBtn" class="seg-btn active">WebGL 地球</button>
                 <button type="button" id="renderCanvasBtn" class="seg-btn">矢量投影</button>
               </div>
               <button type="button" id="playPauseBtn" class="btn-small active">⏸ 暂停</button>
               <label class="speed-label" for="timeWarpSelect">倍速</label>
               <select id="timeWarpSelect" class="select-small">
                 <option value="auto" selected>智能 (25s/圈)</option>
-                <option value="1">1× (真实秒速)</option>
+                <option value="1">1× 实时</option>
                 <option value="60">60×</option>
                 <option value="300">300×</option>
                 <option value="1200">1200×</option>
@@ -402,7 +555,7 @@
               <span><i class="dot dot-perigee"></i>近地点 P</span>
               <span><i class="dot dot-apogee"></i>远地点 A</span>
               <span><i class="dot dot-sat"></i>航天器</span>
-              <span><i class="dot dot-transfer"></i>霍曼转移椭圆</span>
+              <span><i class="dot dot-transfer"></i>转移椭圆</span>
               <span><i class="dot dot-station"></i>目标轨 / 测控链路</span>
             </div>
           </div>
@@ -412,11 +565,11 @@
           <div class="viz-header">
             <div>
               <h2>WGS-84 星下点轨迹、晨昏线与测站覆盖图</h2>
-              <span class="hint">Natural Earth 全球海岸线 · 悬停拾取轨迹 · 点击任意处设自定义测站</span>
+              <span id="mapHintText" class="hint">离屏硬件加速底图 · 悬停拾取星下点 · 点击国内测站圆点快速切换</span>
             </div>
             <div id="subSatReadout" class="subsat-pill">Lat 0.00° · Lon 0.00°</div>
           </div>
-          <div class="canvas-wrap canvas-wrap-interactive">
+          <div id="groundTrackWrap" class="canvas-wrap canvas-wrap-interactive">
             <canvas
               id="groundTrackCanvas"
               width="720"
@@ -429,7 +582,7 @@
               <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
               <span><i class="dot dot-footprint"></i>有效通信圈 (≥ε<sub>min</sub>)</span>
               <span><i class="dot dot-station"></i>地面测控站</span>
-              <span><i class="dot dot-night"></i>地球夜半球晨昏线</span>
+              <span><i class="dot dot-night"></i>夜半球晨昏线</span>
             </div>
           </div>
         </div>
@@ -469,21 +622,21 @@
         </div>
       </div>
 
-      <!-- Mission Analysis Row: 1-Orbit Profile Chart + 24h Ground Station Pass Prediction -->
+      <!-- Mission Analysis Row -->
       <div class="analysis-grid">
         <div class="panel analysis-card">
           <div class="viz-header">
             <div>
-              <h3>单周期高度 h(t) 与速度 v(t) 演化曲线</h3>
-              <span class="hint">青色为高度 (km) · 黄色为速度 (km/s) · 深蓝阴影段为本影地影区</span>
+              <h3>单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
+              <span class="hint">青蓝线为高度 (km) · 琥珀线为速度 (km/s) · 靛蓝阴影为本影食区</span>
             </div>
-            <span id="profileSummaryPill" class="subsat-pill">本影时长 0.0 min/圈</span>
+            <span id="profileSummaryPill" class="subsat-pill">真实地影 0.0 min/圈</span>
           </div>
           <div class="profile-canvas-wrap">
             <canvas
               id="orbitProfileCanvas"
               width="680"
-              height="210"
+              height="200"
               role="img"
               aria-label="单轨道周期内卫星高度与飞行速度随时间变化曲线图"
             ></canvas>
@@ -494,20 +647,20 @@
         <div class="panel analysis-card">
           <div class="viz-header">
             <div>
-              <h3>未来 24h 地面测控站过境预报 (Pass Prediction)</h3>
+              <h3>未来 24h 地面测控与肉眼观测过境预报</h3>
               <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角门限 ≥ 10°</span>
             </div>
-            <button type="button" id="refreshPassesBtn" class="btn-small">🔄 重新预报</button>
+            <button type="button" id="refreshPassesBtn" class="btn-small">🔄 刷新预报</button>
           </div>
           <div class="pass-table-wrap">
             <table class="pass-table">
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>入境 AOS (UTC)</th>
+                  <th id="passColAos">入境 AOS (UTC)</th>
                   <th>峰值仰角 TCA</th>
-                  <th>出境 LOS (UTC)</th>
-                  <th>测控时长</th>
+                  <th id="passColLos">出境 LOS (UTC)</th>
+                  <th>时长 / 观测条件</th>
                 </tr>
               </thead>
               <tbody id="passTableBody"></tbody>
@@ -519,7 +672,7 @@
       <!-- Detailed Physics & State Tables -->
       <div class="details-grid">
         <div class="panel detail-card">
-          <h3>动力学与几何参数</h3>
+          <h3>动力学、地影与大气衰减参数</h3>
           <dl class="kv-list" id="dynamicsList"></dl>
         </div>
 
@@ -529,7 +682,7 @@
         </div>
 
         <div class="panel detail-card">
-          <h3>J₂ 摄动、异面变轨与推进剂预算</h3>
+          <h3>J₂ 摄动、脉冲/电推变轨与推进剂预算</h3>
           <dl class="kv-list" id="perturbationHohmannList"></dl>
         </div>
       </div>
@@ -538,9 +691,9 @@
 
   <footer class="footer">
     <span>基准常数：μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 (WGS-84) · J₂ = 1.08262668×10⁻³</span>
-    <span>GitHub 仓库自动关联 Cloudflare 构建发布</span>
+    <span>Earth Orbit Lab v3.0 · GitHub 关联 Cloudflare 全球边缘自动构建发布</span>
   </footer>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/dist/app.js"></script>
 </body>
 </html>

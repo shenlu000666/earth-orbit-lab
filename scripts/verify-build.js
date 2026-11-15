@@ -1,12 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { rmSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 import { feature } from "topojson-client";
 import { PRESET_ORBITS, calculateOrbit } from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
 
 mkdirSync("public/vendor", { recursive: true });
+if (existsSync("public/dist")) {
+  rmSync("public/dist", { recursive: true, force: true });
+}
+mkdirSync("public/dist", { recursive: true });
 
-// 1) Bundle SGP4 pure-JS propagator
+// 1) Bundle SGP4 pure-JS propagator (used by both Node tests & browser app)
 await esbuild.build({
   entryPoints: ["scripts/vendor-entries/satellite-sgp4-entry.js"],
   outfile: "public/vendor/satellite-sgp4.js",
@@ -53,17 +57,29 @@ writeFileSync(
   "utf8"
 );
 
+// 4) Build code-split, minified frontend bundle with content-hashed lazy WebGL chunks!
+await esbuild.build({
+  entryPoints: ["public/app.js"],
+  outdir: "public/dist",
+  bundle: true,
+  splitting: true,
+  minify: true,
+  format: "esm",
+  target: ["es2022"],
+  entryNames: "[name]",
+  chunkNames: "chunks/[name]-[hash]"
+});
+
 const requiredFiles = [
   "public/index.html",
   "public/styles.css",
+  "public/_headers",
   "public/app.js",
+  "public/dist/app.js",
   "public/orbit-engine.js",
   "public/tle-catalog.js",
   "public/tle-propagator.js",
   "public/scene3d-webgl.js",
-  "public/vendor/satellite-sgp4.js",
-  "public/vendor/three-core.js",
-  "public/vendor/world-land.js",
   "public/favicon.svg",
   "shared/api-router.js",
   "src/worker.js",
@@ -86,13 +102,15 @@ for (const preset of PRESET_ORBITS) {
 
 const { propagateTLEToState } = await import("../public/tle-propagator.js");
 for (const sat of LIVE_TLE_SATELLITES) {
-  const state = propagateTLEToState(`${sat.name}\n${sat.line1}\n${sat.line2}`, new Date());
-  if (!Number.isFinite(state.elements.semiMajorAxisKm)) {
+  const st = propagateTLEToState(`${sat.name}\n${sat.line1}\n${sat.line2}`, new Date());
+  if (!Number.isFinite(st.meanElements.semiMajorAxisKm)) {
     throw new Error(`Failed SGP4 propagation for catalog satellite ${sat.id}`);
   }
 }
 
+const appEntryBytes = statSync("public/dist/app.js").size;
+const chunkCount = existsSync("public/dist/chunks") ? readdirSync("public/dist/chunks").length : 0;
 const geo = calculateOrbit(PRESET_ORBITS.find(p => p.id === "geo"));
 console.log(
-  `[verify-build] Built SGP4 + Three.js + ${rings.length} Natural Earth coastline rings. GEO period = ${geo.kinematics.periodMin.toFixed(2)} min.`
+  `[verify-build] Code-split entry app.js = ${(appEntryBytes / 1024).toFixed(1)} KB (+ ${chunkCount} immutable chunks), ${rings.length} coastlines. GEO T = ${geo.kinematics.periodMin.toFixed(2)} min.`
 );
