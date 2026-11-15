@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 36 36" fill="none">
+          <circle cx="18" cy="18" r="7" stroke="#38bdf8" stroke-width="2" fill="rgba(56,189,248,0.18)" />
+          <ellipse cx="18" cy="18" rx="15" ry="6.5" transform="rotate(-28 18 18)" stroke="#a78bfa" stroke-width="1.8" />
+          <circle cx="29.5" cy="12" r="2.6" fill="#facc15" />
+        </svg>
+      </div>
+      <div>
+        <h1>地球卫星轨道计算与可视化平台</h1>
+        <p class="subtitle">WGS-84 二体与 J₂ 摄动动力学 · 3D 轨道与星下点轨迹 · GitHub × Cloudflare 自动部署验证</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
+      <span id="edgeBadge" class="pill pill-emerald">Edge API 检测中…</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Controls -->
+    <aside class="panel controls-panel">
+      <section class="panel-section">
+        <div class="section-header">
+          <h2>经典航天器预设轨道</h2>
+          <span class="hint">一键载入</span>
+        </div>
+        <div id="presetList" class="preset-grid"></div>
+        <p id="presetDesc" class="preset-desc"></p>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-header">
+          <h2>轨道根数输入</h2>
+          <div class="segmented" role="tablist">
+            <button type="button" id="modeAltBtn" class="seg-btn active">近/远地点高度</button>
+            <button type="button" id="modeKepBtn" class="seg-btn">半长轴 / 偏心率</button>
+          </div>
+        </div>
+
+        <!-- Mode: Altitudes -->
+        <div id="altInputsGroup" class="input-group-stack">
+          <div class="field">
+            <div class="field-top">
+              <label for="perigeeAlt">近地点高度 h<sub>p</sub></label>
+              <div class="num-wrap">
+                <input type="number" id="perigeeAlt" min="100" max="120000" step="1" value="408" />
+                <span>km</span>
+              </div>
+            </div>
+            <input type="range" id="perigeeAltRange" min="120" max="42000" step="1" value="408" />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="apogeeAlt">远地点高度 h<sub>a</sub></label>
+              <div class="num-wrap">
+                <input type="number" id="apogeeAlt" min="100" max="120000" step="1" value="418" />
+                <span>km</span>
+              </div>
+            </div>
+            <input type="range" id="apogeeAltRange" min="120" max="42000" step="1" value="418" />
+          </div>
+        </div>
+
+        <!-- Mode: Kepler a & e -->
+        <div id="kepInputsGroup" class="input-group-stack hidden">
+          <div class="field">
+            <div class="field-top">
+              <label for="semiMajorAxis">半长轴 a</label>
+              <div class="num-wrap">
+                <input type="number" id="semiMajorAxis" min="6500" max="130000" step="1" value="6791" />
+                <span>km</span>
+              </div>
+            </div>
+            <input type="range" id="semiMajorAxisRange" min="6500" max="50000" step="1" value="6791" />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="eccentricity">偏心率 e</label>
+              <div class="num-wrap">
+                <input type="number" id="eccentricity" min="0" max="0.92" step="0.0005" value="0.0007" />
+                <span>—</span>
+              </div>
+            </div>
+            <input type="range" id="eccentricityRange" min="0" max="0.88" step="0.001" value="0.0007" />
+          </div>
+        </div>
+
+        <!-- Orientation Angles -->
+        <div class="input-group-stack">
+          <div class="field">
+            <div class="field-top">
+              <label for="inclination">轨道倾角 i</label>
+              <div class="num-wrap">
+                <input type="number" id="inclination" min="0" max="180" step="0.01" value="51.64" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="inclinationRange" min="0" max="180" step="0.05" value="51.64" />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="raan">升交点赤经 Ω</label>
+              <div class="num-wrap">
+                <input type="number" id="raan" min="0" max="360" step="0.1" value="45" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="raanRange" min="0" max="360" step="0.5" value="45" />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="argPerigee">近地点幅角 ω</label>
+              <div class="num-wrap">
+                <input type="number" id="argPerigee" min="0" max="360" step="0.1" value="30" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="argPerigeeRange" min="0" max="360" step="0.5" value="30" />
+          </div>
+
+          <div class="field">
+            <div class="field-top">
+              <label for="trueAnomaly">真近点角 ν（当前位置）</label>
+              <div class="num-wrap">
+                <input type="number" id="trueAnomaly" min="0" max="360" step="0.1" value="25" />
+                <span>°</span>
+              </div>
+            </div>
+            <input type="range" id="trueAnomalyRange" min="0" max="360" step="0.5" value="25" />
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="section-header">
+          <h2>霍曼变轨估算 (Hohmann Δv)</h2>
+        </div>
+        <div class="field">
+          <div class="field-top">
+            <label for="targetAlt">目标圆轨道高度 h<sub>target</sub></label>
+            <div class="num-wrap">
+              <input type="number" id="targetAlt" min="120" max="380000" step="10" value="35786" />
+              <span>km</span>
+            </div>
+          </div>
+          <input type="range" id="targetAltRange" min="150" max="42000" step="10" value="35786" />
+        </div>
+        <button type="button" id="edgeVerifyBtn" class="btn-edge">
+          调用 Cloudflare Edge API 校核计算
+        </button>
+        <div id="edgeVerifyOutput" class="edge-output hidden"></div>
+      </section>
+    </aside>
+
+    <!-- Center & Right Column: Visualizers + Telemetry -->
+    <section class="main-stage">
+      <!-- Top Visualizers Row -->
+      <div class="viz-grid">
+        <div class="panel viz-card">
+          <div class="viz-header">
+            <div>
+              <h2>三维地心惯性系轨道视图 (ECI 3D)</h2>
+              <span class="hint">鼠标拖拽旋转视角 · 滚轮缩放 · 黄色矢量代表瞬时速度方向</span>
+            </div>
+            <div class="sim-controls">
+              <button type="button" id="playPauseBtn" class="btn-small active">⏸ 暂停演化</button>
+              <label class="speed-label" for="timeWarpSelect">倍速</label>
+              <select id="timeWarpSelect" class="select-small">
+                <option value="1">1×</option>
+                <option value="30">30×</option>
+                <option value="120" selected>120×</option>
+                <option value="360">360×</option>
+                <option value="900">900×</option>
+              </select>
+              <button type="button" id="resetCamBtn" class="btn-small">视角复位</button>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="orbit3dCanvas" width="720" height="440"></canvas>
+            <div class="canvas-legend">
+              <span><i class="dot dot-perigee"></i>近地点 P</span>
+              <span><i class="dot dot-apogee"></i>远地点 A</span>
+              <span><i class="dot dot-sat"></i>卫星当前位置</span>
+              <span><i class="dot dot-eq"></i>赤道基准面</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel viz-card">
+          <div class="viz-header">
+            <div>
+              <h2>星下点地面轨迹与覆盖圈 (Ground Track)</h2>
+              <span class="hint">含地球自转与 J₂ 升交点进动 · 连续绘制未来 2.2 个轨道周期</span>
+            </div>
+            <div id="subSatReadout" class="subsat-pill">Lat 0.00° · Lon 0.00°</div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="groundTrackCanvas" width="720" height="440"></canvas>
+            <div class="canvas-legend">
+              <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
+              <span><i class="dot dot-footprint"></i>瞬时视距覆盖圈</span>
+              <span><i class="dot dot-sat"></i>当前星下点</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Primary KPI Telemetry Strip -->
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">轨道周期 T</span>
+          <strong id="kpiPeriod" class="kpi-value">—</strong>
+          <span id="kpiPeriodSub" class="kpi-sub">—</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">瞬时速度 v(ν)</span>
+          <strong id="kpiSpeed" class="kpi-value">—</strong>
+          <span id="kpiSpeedSub" class="kpi-sub">—</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">瞬时轨道高度 h(ν)</span>
+          <strong id="kpiAlt" class="kpi-value">—</strong>
+          <span id="kpiAltSub" class="kpi-sub">—</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">半长轴 a / 偏心率 e</span>
+          <strong id="kpiAe" class="kpi-value">—</strong>
+          <span id="kpiAeSub" class="kpi-sub">—</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">J₂ 升交点进动率 Ω̇</span>
+          <strong id="kpiRaanDot" class="kpi-value">—</strong>
+          <span id="kpiRaanDotSub" class="kpi-sub">—</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">单星瞬时视距覆盖</span>
+          <strong id="kpiSwath" class="kpi-value">—</strong>
+          <span id="kpiSwathSub" class="kpi-sub">—</span>
+        </div>
+      </div>
+
+      <!-- Detailed Physics & State Tables -->
+      <div class="details-grid">
+        <div class="panel detail-card">
+          <h3>动力学与几何参数</h3>
+          <dl class="kv-list" id="dynamicsList"></dl>
+        </div>
+
+        <div class="panel detail-card">
+          <h3>地心惯性系状态矢量 (ECI J2000)</h3>
+          <dl class="kv-list" id="stateVectorList"></dl>
+        </div>
+
+        <div class="panel detail-card">
+          <h3>J₂ 摄动与霍曼变轨分析</h3>
+          <dl class="kv-list" id="perturbationHohmannList"></dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>基准常数：μ = 398600.4418 km³/s² · R<sub>E</sub> = 6378.137 km (WGS-84) · J₂ = 1.08262668×10⁻³</span>
+    <span>GitHub 仓库自动关联 Cloudflare Workers 构建发布</span>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

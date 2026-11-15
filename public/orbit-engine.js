@@ -1,0 +1,512 @@
+/**
+ * Earth Satellite Astrodynamics & Orbital Mechanics Engine (WGS-84)
+ * Shared ES module used by both Cloudflare Worker Edge API and Browser UI.
+ */
+
+export const EARTH = Object.freeze({
+  MU: 398600.4418,          // Standard gravitational parameter [km^3/s^2]
+  R_EQ: 6378.137,           // WGS-84 equatorial radius [km]
+  R_POLAR: 6356.7523142,    // WGS-84 polar radius [km]
+  J2: 1.08262668e-3,        // Second zonal harmonic coefficient
+  OMEGA_E: 7.2921150e-5,    // Earth rotation rate [rad/s]
+  SIDEREAL_DAY: 86164.0905, // Sidereal day [s]
+  SOLAR_DAY: 86400.0        // Solar day [s]
+});
+
+export const DEG2RAD = Math.PI / 180;
+export const RAD2DEG = 180 / Math.PI;
+
+export const PRESET_ORBITS = [
+  {
+    id: "iss",
+    name: "ISS 国际空间站",
+    badge: "LEO · 载人空间站",
+    description: "近地低轨载人科学实验室，每天绕地球约 15.5 圈。",
+    perigeeAltKm: 408,
+    apogeeAltKm: 418,
+    inclinationDeg: 51.64,
+    raanDeg: 45.0,
+    argPerigeeDeg: 30.0,
+    trueAnomalyDeg: 25.0,
+    targetAltKm: 35786
+  },
+  {
+    id: "tiangong",
+    name: "CSS 中国空间站（天宫）",
+    badge: "LEO · 载人空间站",
+    description: "运行于约 390 km 近圆轨道，倾角 41.47° 兼顾发射效率与国土覆盖。",
+    perigeeAltKm: 389,
+    apogeeAltKm: 396,
+    inclinationDeg: 41.47,
+    raanDeg: 110.0,
+    argPerigeeDeg: 0.0,
+    trueAnomalyDeg: 60.0,
+    targetAltKm: 705
+  },
+  {
+    id: "sso",
+    name: "SSO 太阳同步遥感轨道",
+    badge: "SSO · 光学/SAR遥感",
+    description: "利用地球 J2 非球形摄动使升交点进动率约等于 +0.9856°/天，保持地方时恒定。",
+    perigeeAltKm: 705,
+    apogeeAltKm: 705,
+    inclinationDeg: 98.21,
+    raanDeg: 20.0,
+    argPerigeeDeg: 90.0,
+    trueAnomalyDeg: 0.0,
+    targetAltKm: 500
+  },
+  {
+    id: "meo-nav",
+    name: "北斗 / GPS 中圆导航轨道",
+    badge: "MEO · 全球卫星导航",
+    description: "约 12 小时恒星周期中圆地球轨道，提供全球连续定位与授时覆盖。",
+    perigeeAltKm: 20180,
+    apogeeAltKm: 20180,
+    inclinationDeg: 55.0,
+    raanDeg: 60.0,
+    argPerigeeDeg: 0.0,
+    trueAnomalyDeg: 40.0,
+    targetAltKm: 35786
+  },
+  {
+    id: "gto",
+    name: "GTO 地球同步转移轨道",
+    badge: "GTO · 大椭圆转移",
+    description: "连接低轨停泊轨道与地球静止轨道的椭圆转移轨道，近地点高速、远地点低速。",
+    perigeeAltKm: 250,
+    apogeeAltKm: 35786,
+    inclinationDeg: 27.0,
+    raanDeg: 0.0,
+    argPerigeeDeg: 180.0,
+    trueAnomalyDeg: 115.0,
+    targetAltKm: 35786
+  },
+  {
+    id: "geo",
+    name: "GEO 地球静止通信轨道",
+    badge: "GEO · 静止通信/气象",
+    description: "轨道周期严格等于地球自转恒星日（23h 56m 04s），相对地面定点悬停。",
+    perigeeAltKm: 35786,
+    apogeeAltKm: 35786,
+    inclinationDeg: 0.0,
+    raanDeg: 105.0,
+    argPerigeeDeg: 0.0,
+    trueAnomalyDeg: 0.0,
+    targetAltKm: 36086
+  },
+  {
+    id: "molniya",
+    name: "Molniya 闪电高纬通信轨道",
+    badge: "HEO · 临界倾角 63.43°",
+    description: "采用临界倾角 63.435° 消除近地点幅角漂移，远地点长时间驻留高纬度上空。",
+    perigeeAltKm: 500,
+    apogeeAltKm: 39873,
+    inclinationDeg: 63.435,
+    raanDeg: 80.0,
+    argPerigeeDeg: 270.0,
+    trueAnomalyDeg: 155.0,
+    targetAltKm: 35786
+  }
+];
+
+function clamp(val, min, max) {
+  return Math.min(max, Math.max(min, val));
+}
+
+function normalizeDeg(deg) {
+  const m = deg % 360;
+  return m < 0 ? m + 360 : m;
+}
+
+function wrapLonDeg(deg) {
+  let lon = ((deg + 180) % 360 + 360) % 360 - 180;
+  if (lon === -180) lon = 180;
+  return lon;
+}
+
+/**
+ * Solve Kepler's Equation M = E - e * sin(E) for Eccentric Anomaly E [rad]
+ */
+export function solveKepler(meanAnomalyRad, e) {
+  const M = ((meanAnomalyRad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  let E = e > 0.8 ? Math.PI : M;
+  for (let iter = 0; iter < 30; iter++) {
+    const f = E - e * Math.sin(E) - M;
+    const fp = 1 - e * Math.cos(E);
+    const dE = -f / fp;
+    E += dE;
+    if (Math.abs(dE) < 1e-12) break;
+  }
+  return E;
+}
+
+/**
+ * Convert True Anomaly nu [rad] to Eccentric Anomaly E [rad] and Mean Anomaly M [rad]
+ */
+export function anomaliesFromTrue(nuRad, e) {
+  const halfNu = nuRad / 2;
+  const E = 2 * Math.atan2(
+    Math.sqrt(1 - e) * Math.sin(halfNu),
+    Math.sqrt(1 + e) * Math.cos(halfNu)
+  );
+  const Enorm = ((E % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const Mnorm = ((Enorm - e * Math.sin(Enorm)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  return { eccentricAnomalyRad: Enorm, meanAnomalyRad: Mnorm };
+}
+
+/**
+ * Convert Eccentric Anomaly E [rad] to True Anomaly nu [rad]
+ */
+export function trueFromEccentric(ERad, e) {
+  const nu = 2 * Math.atan2(
+    Math.sqrt(1 + e) * Math.sin(ERad / 2),
+    Math.sqrt(1 - e) * Math.cos(ERad / 2)
+  );
+  return ((nu % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+}
+
+/**
+ * Compute ECI position [km] and velocity [km/s] from Keplerian elements
+ */
+export function keplerianToECI({ aKm, e, incRad, raanRad, argPerigeeRad, nuRad }) {
+  const p = aKm * (1 - e * e);
+  const r = p / (1 + e * Math.cos(nuRad));
+
+  // Perifocal frame coordinates
+  const cosNu = Math.cos(nuRad);
+  const sinNu = Math.sin(nuRad);
+  const rPqw = [r * cosNu, r * sinNu, 0];
+
+  const vFactor = Math.sqrt(EARTH.MU / p);
+  const vPqw = [-vFactor * sinNu, vFactor * (e + cosNu), 0];
+
+  // Rotation matrix PQW -> ECI: R3(-Omega) * R1(-i) * R3(-omega)
+  const cO = Math.cos(raanRad);
+  const sO = Math.sin(raanRad);
+  const ci = Math.cos(incRad);
+  const si = Math.sin(incRad);
+  const cw = Math.cos(argPerigeeRad);
+  const sw = Math.sin(argPerigeeRad);
+
+  const m11 = cO * cw - sO * sw * ci;
+  const m12 = -cO * sw - sO * cw * ci;
+  const m21 = sO * cw + cO * sw * ci;
+  const m22 = -sO * sw + cO * cw * ci;
+  const m31 = sw * si;
+  const m32 = cw * si;
+
+  const rEci = [
+    m11 * rPqw[0] + m12 * rPqw[1],
+    m21 * rPqw[0] + m22 * rPqw[1],
+    m31 * rPqw[0] + m32 * rPqw[1]
+  ];
+
+  const vEci = [
+    m11 * vPqw[0] + m12 * vPqw[1],
+    m21 * vPqw[0] + m22 * vPqw[1],
+    m31 * vPqw[0] + m32 * vPqw[1]
+  ];
+
+  return { rKm: r, rEci, vEci };
+}
+
+/**
+ * Convert ECI position at elapsed time dtSec (with GMST0) to sub-satellite lat/lon/alt
+ */
+export function eciToSubsatellitePoint(rEci, gmstRad = 0) {
+  const [x, y, z] = rEci;
+  const rMag = Math.hypot(x, y, z);
+  const cosG = Math.cos(gmstRad);
+  const sinG = Math.sin(gmstRad);
+
+  // ECEF coordinates
+  const xEcef = cosG * x + sinG * y;
+  const yEcef = -sinG * x + cosG * y;
+  const zEcef = z;
+
+  const lonDeg = wrapLonDeg(Math.atan2(yEcef, xEcef) * RAD2DEG);
+  const geocentricLatDeg = Math.asin(clamp(zEcef / rMag, -1, 1)) * RAD2DEG;
+  const altKm = rMag - EARTH.R_EQ;
+
+  return {
+    latDeg: geocentricLatDeg,
+    lonDeg,
+    altKm,
+    rMagKm: rMag
+  };
+}
+
+/**
+ * Classify orbital regime from altitudes, eccentricity, and inclination
+ */
+export function classifyOrbit({ perigeeAltKm, apogeeAltKm, e, inclinationDeg, nodalPrecessionDegPerDay }) {
+  const meanAlt = 0.5 * (perigeeAltKm + apogeeAltKm);
+  if (Math.abs(meanAlt - 35786) < 350 && e < 0.02 && inclinationDeg < 2.0) {
+    return "GEO · 地球静止轨道";
+  }
+  if (Math.abs(meanAlt - 35786) < 350 && e < 0.1) {
+    return "GSO · 倾斜地球同步轨道";
+  }
+  if (e >= 0.25 && apogeeAltKm > 25000 && Math.abs(inclinationDeg - 63.435) < 3.0) {
+    return "Molniya / HEO · 临界倾角大椭圆轨道";
+  }
+  if (e >= 0.2 && perigeeAltKm < 2000 && apogeeAltKm > 20000) {
+    return "GTO / HEO · 大椭圆转移轨道";
+  }
+  if (meanAlt <= 2000 && Math.abs(nodalPrecessionDegPerDay - 0.9856) < 0.08) {
+    return "SSO · 太阳同步低地球轨道";
+  }
+  if (meanAlt <= 2000) {
+    return "LEO · 低地球轨道";
+  }
+  if (meanAlt < 34000) {
+    return "MEO · 中地球轨道";
+  }
+  return "HEO / Super-GEO · 高地球轨道";
+}
+
+/**
+ * Full orbital calculation from input parameters.
+ * Supports either { mode: 'altitudes', perigeeAltKm, apogeeAltKm } or { mode: 'kepler', semiMajorAxisKm, eccentricity }.
+ */
+export function calculateOrbit(rawInput = {}) {
+  const mode = rawInput.mode === "kepler" ? "kepler" : "altitudes";
+  let rPerigeeKm;
+  let rApogeeKm;
+  let aKm;
+  let e;
+
+  if (mode === "kepler") {
+    aKm = Math.max(EARTH.R_EQ + 100, Number(rawInput.semiMajorAxisKm) || 6791.137);
+    e = clamp(Number(rawInput.eccentricity) || 0, 0, 0.95);
+    rPerigeeKm = aKm * (1 - e);
+    rApogeeKm = aKm * (1 + e);
+    if (rPerigeeKm < EARTH.R_EQ + 80) {
+      rPerigeeKm = EARTH.R_EQ + 80;
+      e = clamp(1 - rPerigeeKm / aKm, 0, 0.95);
+      rApogeeKm = aKm * (1 + e);
+    }
+  } else {
+    const h1 = Math.max(80, Number(rawInput.perigeeAltKm) ?? 408);
+    const h2 = Math.max(80, Number(rawInput.apogeeAltKm) ?? 418);
+    const hp = Math.min(h1, h2);
+    const ha = Math.max(h1, h2);
+    rPerigeeKm = EARTH.R_EQ + hp;
+    rApogeeKm = EARTH.R_EQ + ha;
+    aKm = 0.5 * (rPerigeeKm + rApogeeKm);
+    e = (rApogeeKm - rPerigeeKm) / (rApogeeKm + rPerigeeKm);
+  }
+
+  const perigeeAltKm = rPerigeeKm - EARTH.R_EQ;
+  const apogeeAltKm = rApogeeKm - EARTH.R_EQ;
+  const semiMinorAxisKm = aKm * Math.sqrt(1 - e * e);
+  const semiLatusRectumKm = aKm * (1 - e * e);
+
+  const inclinationDeg = clamp(Number(rawInput.inclinationDeg) ?? 51.64, 0, 180);
+  const raanDeg = normalizeDeg(Number(rawInput.raanDeg) ?? 45);
+  const argPerigeeDeg = normalizeDeg(Number(rawInput.argPerigeeDeg) ?? 30);
+  const trueAnomalyDeg = normalizeDeg(Number(rawInput.trueAnomalyDeg) ?? 25);
+  const targetAltKm = clamp(Number(rawInput.targetAltKm) ?? 35786, 100, 400000);
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raanRad = raanDeg * DEG2RAD;
+  const argPerigeeRad = argPerigeeDeg * DEG2RAD;
+  const nuRad = trueAnomalyDeg * DEG2RAD;
+
+  // Mean motion & orbital period
+  const meanMotionRadPerSec = Math.sqrt(EARTH.MU / Math.pow(aKm, 3));
+  const periodSec = (2 * Math.PI) / meanMotionRadPerSec;
+  const periodMin = periodSec / 60;
+  const periodHours = periodSec / 3600;
+  const revsPerSolarDay = EARTH.SOLAR_DAY / periodSec;
+  const revsPerSiderealDay = EARTH.SIDEREAL_DAY / periodSec;
+
+  // Velocities [km/s]
+  const vPerigeeKmS = Math.sqrt(EARTH.MU * (2 / rPerigeeKm - 1 / aKm));
+  const vApogeeKmS = Math.sqrt(EARTH.MU * (2 / rApogeeKm - 1 / aKm));
+  const vCircularMeanKmS = Math.sqrt(EARTH.MU / aKm);
+  const vEscapeAtPerigeeKmS = Math.sqrt((2 * EARTH.MU) / rPerigeeKm);
+
+  // Instantaneous state at nu
+  const { rKm, rEci, vEci } = keplerianToECI({
+    aKm,
+    e,
+    incRad,
+    raanRad,
+    argPerigeeRad,
+    nuRad
+  });
+  const vInstKmS = Math.hypot(vEci[0], vEci[1], vEci[2]);
+  const altInstKm = rKm - EARTH.R_EQ;
+  const flightPathAngleDeg =
+    Math.atan2(e * Math.sin(nuRad), 1 + e * Math.cos(nuRad)) * RAD2DEG;
+
+  const { eccentricAnomalyRad, meanAnomalyRad } = anomaliesFromTrue(nuRad, e);
+  const timeSincePerigeeSec = meanAnomalyRad / meanMotionRadPerSec;
+
+  // Specific mechanical energy & angular momentum
+  const specificEnergyKm2S2 = -EARTH.MU / (2 * aKm);
+  const specificAngularMomentumKm2S = Math.sqrt(EARTH.MU * semiLatusRectumKm);
+
+  // J2 secular perturbations
+  const j2Factor =
+    1.5 *
+    EARTH.J2 *
+    Math.pow(EARTH.R_EQ / semiLatusRectumKm, 2) *
+    meanMotionRadPerSec;
+  const nodalPrecessionRadS = -j2Factor * Math.cos(incRad);
+  const apsidalRotationRadS =
+    0.5 * j2Factor * (5 * Math.pow(Math.cos(incRad), 2) - 1);
+
+  const nodalPrecessionDegPerDay = nodalPrecessionRadS * RAD2DEG * EARTH.SOLAR_DAY;
+  const apsidalRotationDegPerDay = apsidalRotationRadS * RAD2DEG * EARTH.SOLAR_DAY;
+
+  // Sub-satellite point & horizon footprint
+  const subSat = eciToSubsatellitePoint(rEci, 0);
+  const centralAngleRad = Math.acos(clamp(EARTH.R_EQ / rKm, -1, 1));
+  const swathRadiusKm = EARTH.R_EQ * centralAngleRad;
+  const slantRangeHorizonKm = Math.sqrt(Math.max(0, rKm * rKm - EARTH.R_EQ * EARTH.R_EQ));
+  const earthCoveragePercent = 0.5 * (1 - EARTH.R_EQ / rKm) * 100;
+  const eclipseFractionApprox =
+    Math.asin(clamp(EARTH.R_EQ / aKm, 0, 1)) / Math.PI;
+
+  // Hohmann transfer from perigee circularized / mean circular radius aKm to target circular orbit
+  const rInitialTransferKm = rPerigeeKm;
+  const rTargetKm = EARTH.R_EQ + targetAltKm;
+  const aTransferKm = 0.5 * (rInitialTransferKm + rTargetKm);
+  const vInitAtPerigee = vPerigeeKmS;
+  const vTransfer1 = Math.sqrt(EARTH.MU * (2 / rInitialTransferKm - 1 / aTransferKm));
+  const vTransfer2 = Math.sqrt(EARTH.MU * (2 / rTargetKm - 1 / aTransferKm));
+  const vTargetCirc = Math.sqrt(EARTH.MU / rTargetKm);
+  const dv1KmS = Math.abs(vTransfer1 - vInitAtPerigee);
+  const dv2KmS = Math.abs(vTargetCirc - vTransfer2);
+  const transferTimeSec = Math.PI * Math.sqrt(Math.pow(aTransferKm, 3) / EARTH.MU);
+
+  const regime = classifyOrbit({
+    perigeeAltKm,
+    apogeeAltKm,
+    e,
+    inclinationDeg,
+    nodalPrecessionDegPerDay
+  });
+
+  return {
+    regime,
+    elements: {
+      semiMajorAxisKm: aKm,
+      semiMinorAxisKm,
+      semiLatusRectumKm,
+      eccentricity: e,
+      perigeeRadiusKm: rPerigeeKm,
+      apogeeRadiusKm: rApogeeKm,
+      perigeeAltKm,
+      apogeeAltKm,
+      inclinationDeg,
+      raanDeg,
+      argPerigeeDeg,
+      trueAnomalyDeg,
+      eccentricAnomalyDeg: eccentricAnomalyRad * RAD2DEG,
+      meanAnomalyDeg: meanAnomalyRad * RAD2DEG
+    },
+    kinematics: {
+      periodSec,
+      periodMin,
+      periodHours,
+      meanMotionRadPerSec,
+      revsPerSolarDay,
+      revsPerSiderealDay,
+      vPerigeeKmS,
+      vApogeeKmS,
+      vCircularMeanKmS,
+      vEscapeAtPerigeeKmS,
+      specificEnergyKm2S2,
+      specificAngularMomentumKm2S,
+      eclipseMaxMin: (eclipseFractionApprox * periodSec) / 60
+    },
+    instantaneous: {
+      radiusKm: rKm,
+      altitudeKm: altInstKm,
+      speedKmS: vInstKmS,
+      flightPathAngleDeg,
+      timeSincePerigeeSec,
+      rEciKm: rEci,
+      vEciKmS: vEci,
+      subSatellite: subSat,
+      swathRadiusKm,
+      slantRangeHorizonKm,
+      earthCoveragePercent
+    },
+    perturbations: {
+      nodalPrecessionDegPerDay,
+      apsidalRotationDegPerDay,
+      isSunSync: Math.abs(nodalPrecessionDegPerDay - 0.9856) < 0.08
+    },
+    hohmann: {
+      targetAltKm,
+      targetRadiusKm: rTargetKm,
+      transferSemiMajorAxisKm: aTransferKm,
+      dv1KmS,
+      dv2KmS,
+      dvTotalKmS: dv1KmS + dv2KmS,
+      transferTimeMin: transferTimeSec / 60,
+      transferTimeHours: transferTimeSec / 3600
+    }
+  };
+}
+
+/**
+ * Sample ground track points across nOrbits (including Earth rotation + J2 secular drift)
+ */
+export function sampleGroundTrack(orbitResult, numOrbits = 2.2, samplesPerOrbit = 160, startGmstRad = 0) {
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const { periodSec, meanMotionRadPerSec } = orbitResult.kinematics;
+  const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+
+  const incRad = inclinationDeg * DEG2RAD;
+  const raan0 = raanDeg * DEG2RAD;
+  const argp0 = argPerigeeDeg * DEG2RAD;
+  const M0 = meanAnomalyDeg * DEG2RAD;
+
+  const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+
+  const totalSamples = Math.max(40, Math.round(numOrbits * samplesPerOrbit));
+  const totalTimeSec = numOrbits * periodSec;
+  const points = [];
+
+  for (let i = 0; i <= totalSamples; i++) {
+    const dt = (i / totalSamples) * totalTimeSec;
+    const M = M0 + meanMotionRadPerSec * dt;
+    const E = solveKepler(M, e);
+    const nuRad = trueFromEccentric(E, e);
+    const raanRad = raan0 + raanDot * dt;
+    const argPerigeeRad = argp0 + argpDot * dt;
+
+    const { rEci } = keplerianToECI({
+      aKm,
+      e,
+      incRad,
+      raanRad,
+      argPerigeeRad,
+      nuRad
+    });
+    const gmst = startGmstRad + EARTH.OMEGA_E * dt;
+    const sub = eciToSubsatellitePoint(rEci, gmst);
+    points.push({
+      dtSec: dt,
+      latDeg: sub.latDeg,
+      lonDeg: sub.lonDeg,
+      altKm: sub.altKm
+    });
+  }
+
+  return points;
+}
