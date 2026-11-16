@@ -8,7 +8,8 @@ import {
   evaluateSolarEclipse,
   eciToSubsatellitePoint,
   scanPassesWithEvaluator,
-  evaluateGroundNetworkCoverage
+  evaluateGroundNetworkCoverage,
+  checkEarthLineOfSight
 } from "./orbit-engine.js";
 
 /**
@@ -284,4 +285,99 @@ export function generateTLEEphemerisCSV(rawText, startUtcMs = Date.now(), numOrb
   }
 
   return lines.join("\n");
+}
+
+/**
+ * Coarse-to-fine Closest Point of Approach (CPA / Conjunction) scanner between a primary evaluator
+ * `evalPrimaryStateAt(dtSec) -> { rEciKm, vEciKmS }` and a secondary SGP4 TLE satellite.
+ */
+export function findClosestApproach({
+  evalPrimaryStateAt,
+  secondaryTleRaw,
+  startUtcMs = Date.now(),
+  hours = 12,
+  coarseStepSec = 60
+}) {
+  const { satrec } = compileTLESatrec(secondaryTleRaw);
+  const totalSec = Math.max(300, hours * 3600);
+
+  const evalPair = dtSec => {
+    const p = evalPrimaryStateAt(dtSec);
+    if (!p || !p.rEciKm) return null;
+    const pv = propagate(satrec, new Date(startUtcMs + dtSec * 1000));
+    if (!pv || !pv.position || !pv.velocity || typeof pv.position === "boolean") return null;
+    const dx = pv.position.x - p.rEciKm[0];
+    const dy = pv.position.y - p.rEciKm[1];
+    const dz = pv.position.z - p.rEciKm[2];
+    const rangeKm = Math.hypot(dx, dy, dz);
+    const dvx = pv.velocity.x - (p.vEciKmS ? p.vEciKmS[0] : 0);
+    const dvy = pv.velocity.y - (p.vEciKmS ? p.vEciKmS[1] : 0);
+    const dvz = pv.velocity.z - (p.vEciKmS ? p.vEciKmS[2] : 0);
+    return {
+      dtSec,
+      rangeKm,
+      relSpeedKmS: Math.hypot(dvx, dvy, dvz),
+      r1: p.rEciKm,
+      r2: [pv.position.x, pv.position.y, pv.position.z]
+    };
+  };
+
+  let best = null;
+  for (let dt = 0; dt <= totalSec; dt += coarseStepSec) {
+    const sample = evalPair(dt);
+    if (sample && (!best || sample.rangeKm < best.rangeKm)) {
+      best = sample;
+    }
+  }
+  if (!best) return null;
+
+  // 2-stage refinement around coarse minimum (10s -> 1s)
+  for (const [halfWin, step] of [
+    [coarseStepSec, 10],
+    [12, 1]
+  ]) {
+    const lo = Math.max(0, best.dtSec - halfWin);
+    const hi = Math.min(totalSec, best.dtSec + halfWin);
+    for (let dt = lo; dt <= hi; dt += step) {
+      const sample = evalPair(dt);
+      if (sample && sample.rangeKm < best.rangeKm) {
+        best = sample;
+      }
+    }
+  }
+
+  const los = checkEarthLineOfSight(best.r1, best.r2, 50);
+  return {
+    minRangeKm: best.rangeKm,
+    cpaOffsetSec: best.dtSec,
+    cpaUtcMs: startUtcMs + best.dtSec * 1000,
+    relSpeedKmS: best.relSpeedKmS,
+    unobstructed: los.unobstructed,
+    minTangentAltKm: los.minTangentAltKm
+  };
+}
+
+/**
+ * 24-hour SGP4-to-SGP4 orbital conjunction / CPA screening helper for Edge API & SDA diagnostics
+ */
+export function scanTLEConjunction24h(
+  primaryTleRaw,
+  secondaryTleRaw,
+  { startUtcMs = Date.now(), hours = 24, coarseStepSec = 60 } = {}
+) {
+  const { satrec: satA } = compileTLESatrec(primaryTleRaw);
+  return findClosestApproach({
+    evalPrimaryStateAt: dtSec => {
+      const pv = propagate(satA, new Date(startUtcMs + dtSec * 1000));
+      if (!pv || !pv.position || !pv.velocity || typeof pv.position === "boolean") return null;
+      return {
+        rEciKm: [pv.position.x, pv.position.y, pv.position.z],
+        vEciKmS: [pv.velocity.x, pv.velocity.y, pv.velocity.z]
+      };
+    },
+    secondaryTleRaw,
+    startUtcMs,
+    hours,
+    coarseStepSec
+  });
 }

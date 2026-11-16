@@ -30,7 +30,8 @@ import {
   sampleTLEGroundTrack,
   predictTLEGroundPasses,
   evaluateTLEGroundNetworkCoverage,
-  sampleTLEOrbitProfile
+  sampleTLEOrbitProfile,
+  findClosestApproach
 } from "./tle-propagator.js";
 import { WORLD_LAND_RINGS } from "./vendor/world-land.js";
 import { getThemePalette } from "./modules/theme-palette.js";
@@ -2068,6 +2069,15 @@ function setupControls() {
     recomputeAll({ commitValues: false, recomputePasses: false });
   });
 
+  els.islReadoutBox?.addEventListener("click", e => {
+    const jumpBtn = e.target.closest("[data-cpa-ms]");
+    if (!jumpBtn) return;
+    const cpaMs = Number(jumpBtn.dataset.cpaMs);
+    if (Number.isFinite(cpaMs)) {
+      seekSimulationToElapsedSec((cpaMs - state.epochUtcMs) / 1000, { refreshTrack: true });
+    }
+  });
+
   // Altitude Anchor Snap Chips
   document.querySelectorAll("[data-alt-snap]").forEach(chip => {
     chip.addEventListener("click", () => {
@@ -2774,6 +2784,71 @@ function setupCommandPalette() {
 }
 
 const secondaryOrbitRingCache = new Map();
+const secondaryCpaCache = new Map();
+
+function getSecondaryCpaCached(res, sat, simUtcMs) {
+  if (state.sourceMode === "tle" && sat.catnr && Number(sat.catnr) === Number(state.activeCatnr)) {
+    return null;
+  }
+  const bucket = Math.floor(simUtcMs / 600000);
+  const pKey =
+    state.sourceMode === "tle" && state.activeTleRaw
+      ? `tle:${state.activeTleRaw.slice(-36)}`
+      : `kep:${Math.round(res.elements.semiMajorAxisKm)}:${res.elements.eccentricity.toFixed(3)}:${res.elements.inclinationDeg.toFixed(1)}:${Math.round(res.elements.raanDeg)}`;
+  const cacheKey = `${sat.id}:${bucket}:${pKey}`;
+  if (secondaryCpaCache.has(cacheKey)) return secondaryCpaCache.get(cacheKey);
+
+  const secondaryTleRaw = `${sat.name}\n${sat.line1}\n${sat.line2}`;
+  const isPrimaryTle = state.sourceMode === "tle" && state.activeTleRaw;
+  const el = res.elements;
+  const kin = res.kinematics;
+  const pert = res.perturbations;
+  const incRad = el.inclinationDeg * DEG2RAD;
+  const raan0 = el.raanDeg * DEG2RAD;
+  const argp0 = el.argPerigeeDeg * DEG2RAD;
+  const M0 = el.meanAnomalyDeg * DEG2RAD;
+  const raanDot = (pert.nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (pert.apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+
+  const evalPrimaryStateAt = dtSec => {
+    if (isPrimaryTle) {
+      try {
+        const st = propagateTLEToState(state.activeTleRaw, new Date(simUtcMs + dtSec * 1000));
+        return { rEciKm: st.rEciKm, vEciKmS: st.vEciKmS };
+      } catch {
+        return null;
+      }
+    }
+    const M = M0 + kin.meanMotionRadPerSec * dtSec;
+    const E = solveKepler(M, el.eccentricity);
+    const nuRad = trueFromEccentric(E, el.eccentricity);
+    const kv = keplerianToECI({
+      aKm: el.semiMajorAxisKm,
+      e: el.eccentricity,
+      incRad,
+      raanRad: raan0 + raanDot * dtSec,
+      argPerigeeRad: argp0 + argpDot * dtSec,
+      nuRad
+    });
+    return { rEciKm: kv.rEci, vEciKmS: kv.vEci };
+  };
+
+  let cpa = null;
+  try {
+    cpa = findClosestApproach({
+      evalPrimaryStateAt,
+      secondaryTleRaw,
+      startUtcMs: simUtcMs,
+      hours: 6,
+      coarseStepSec: 90
+    });
+  } catch {
+    cpa = null;
+  }
+  if (secondaryCpaCache.size > 24) secondaryCpaCache.clear();
+  secondaryCpaCache.set(cacheKey, cpa);
+  return cpa;
+}
 
 function getSecondaryOrbitRingEci(sat, simUtcMs) {
   const bucket = Math.floor(simUtcMs / 600000); // refresh ring every 10 min of sim time
@@ -2868,6 +2943,7 @@ function updateEnvironmentAtSimTime(res) {
         const relSpeedKmS = Math.hypot(relVx, relVy, relVz);
         const isl = checkEarthLineOfSight(pR, prop.rEciKm, 50);
         const { ring, sig } = getSecondaryOrbitRingEci(sat, simUtcMs);
+        const cpa = getSecondaryCpaCached(res, sat, simUtcMs);
         secList.push({
           id: sat.id,
           name: sat.name,
@@ -2882,7 +2958,8 @@ function updateEnvironmentAtSimTime(res) {
           islUnobstructed: isl.unobstructed,
           tangentAltKm: isl.minTangentAltKm,
           orbitRingEciKm: ring,
-          orbitSig: sig
+          orbitSig: sig,
+          cpa
         });
       } catch {
         // Skip invalid propagation
@@ -3237,19 +3314,30 @@ function updateTelemetryUI(res) {
       els.islReadoutBox.classList.add("hidden");
     } else {
       els.islReadoutBox.classList.remove("hidden");
-      els.islReadoutBox.innerHTML = state.secondarySatellites
-        .map(
-          sec => `
+      const html = state.secondarySatellites
+        .map(sec => {
+          const cpaWarn = sec.cpa && sec.cpa.minRangeKm < 250;
+          const cpaSub = sec.cpa
+            ? `<div class="isl-row isl-cpa-row ${cpaWarn ? "cpa-alert" : ""}">
+                <span>6h 最近接近 CPA: <strong>${Math.round(sec.cpa.minRangeKm)} km</strong> · Δv ${fmt(sec.cpa.relSpeedKmS, 2)} km/s</span>
+                <button type="button" class="cpa-jump-btn" data-cpa-ms="${Math.round(sec.cpa.cpaUtcMs)}" title="跳转至最近交会时刻观看三维近距飞掠">跳转交会</button>
+              </div>`
+            : "";
+          return `
           <div class="isl-row">
             <span style="color:${sec.color}">● ${sec.shortName}</span>
             <span>${Math.round(sec.rangeKm)} km · ${fmt(sec.relSpeedKmS, 2)} km/s</span>
             <span class="${sec.islUnobstructed ? "isl-clear" : "isl-blocked"}"><i class="led ${
-            sec.islUnobstructed ? "led-ok" : "led-err"
-          }"></i> ${sec.islUnobstructed ? "星间直视" : "地球遮挡"}</span>
-          </div>
-        `
-        )
+              sec.islUnobstructed ? "led-ok" : "led-err"
+            }"></i> ${sec.islUnobstructed ? "星间直视" : "地球遮挡"}</span>
+          </div>${cpaSub}
+        `;
+        })
         .join("");
+      if (els.islReadoutBox._lastHtml !== html) {
+        els.islReadoutBox.innerHTML = html;
+        els.islReadoutBox._lastHtml = html;
+      }
     }
   }
 

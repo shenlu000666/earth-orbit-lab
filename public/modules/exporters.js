@@ -144,7 +144,7 @@ export function generateAcademicVectorSVG({ state, station }) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440">
   <rect width="1200" height="440" fill="${bg}"/>
-  <text x="36" y="38" fill="${textMain}" font-family="sans-serif" font-size="20" font-weight="bold">Earth Orbit Lab v5.0 · 轨道演化剖面与极坐标天顶矢量图</text>
+  <text x="36" y="38" fill="${textMain}" font-family="sans-serif" font-size="20" font-weight="bold">Earth Orbit Lab v6.0 · 轨道演化剖面与极坐标天顶矢量图</text>
   <text x="36" y="62" fill="${textSub}" font-family="monospace" font-size="13">${fmt(el.perigeeAltKm, 1)} × ${fmt(el.apogeeAltKm, 1)} km | i = ${fmt(el.inclinationDeg, 2)}° | e = ${fmt(el.eccentricity, 5)} | T = ${fmt(kin.periodMin, 2)} min | 地影 = ${fmt(state.orbitProfile?.exactEclipseMin || 0, 1)} min</text>
 
   <!-- Panel A: 1-Orbit Profile -->
@@ -211,7 +211,7 @@ export function exportCompositeSnapshotPNG({
 
   ctx.fillStyle = pal.snapshotTitle;
   ctx.font = "bold 24px sans-serif";
-  ctx.fillText("Earth Orbit Lab v5.0 · 地球卫星轨道与测控仿真科研快照", 36, 46);
+  ctx.fillText("Earth Orbit Lab v6.0 · 地球卫星轨道与测控仿真科研快照", 36, 46);
 
   const el = state.orbitResult.elements;
   const kin = state.orbitResult.kinematics;

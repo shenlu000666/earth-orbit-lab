@@ -33,12 +33,14 @@ import {
   sampleTLEGroundTrack,
   predictTLEGroundPasses,
   sampleTLEOrbitProfile,
-  generateTLEEphemerisCSV
+  generateTLEEphemerisCSV,
+  scanTLEConjunction24h
 } from "../public/tle-propagator.js";
 import {
   handleApiRequest,
   parseBulkTleFeed,
-  refreshSatelliteCatalogKV
+  refreshSatelliteCatalogKV,
+  readBoundedJson
 } from "../shared/api-router.js";
 import { generateAcademicVectorSVG } from "../public/modules/exporters.js";
 import { iconSvg, statusLed } from "../public/modules/icons.js";
@@ -329,13 +331,13 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   assert.ok(refreshed.count >= 10);
   assert.ok(kvMap.has("catalog:v2"));
 
-  // Health reports kvBound: true & version 5.0.0
+  // Health reports kvBound: true & version 6.0.0
   const healthRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/health"), {
     env: mockEnv
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "5.0.0");
+  assert.equal(healthJson.version, "6.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -608,5 +610,155 @@ test("V5: Zero-emoji aerospace labels/icons, cross-view 3D/2D holographic ghost 
     },
     station: GROUND_STATIONS[0]
   });
-  assert.ok(v5Svg.includes("Earth Orbit Lab v5.0"));
+  assert.ok(v5Svg.includes("Earth Orbit Lab v6.0"));
+});
+
+test("V6: Two-tier hot catalog index + ETag/304, streaming 413 guard, SHA-256 idempotent immutable share, batch TLE & 24h CPA conjunction API", async () => {
+  let kvGetCalls = 0;
+  let kvPutCalls = 0;
+  const kvStore = new Map();
+  const mockEnv = {
+    ORBIT_KV: {
+      async get(k, t) {
+        kvGetCalls++;
+        const v = kvStore.get(k);
+        return v === undefined ? null : t === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) {
+        kvPutCalls++;
+        kvStore.set(k, String(v));
+      }
+    }
+  };
+
+  await refreshSatelliteCatalogKV(mockEnv, async () => new Response("", { status: 200 }));
+  const getsBeforeSearch = kvGetCalls;
+
+  // 1) Hot isolate index serves search with 0 KV reads & returns ETag -> 304 Not Modified
+  const s1 = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=iss&limit=3"), {
+    env: mockEnv
+  });
+  assert.equal(s1.status, 200);
+  const etag = s1.headers.get("etag");
+  assert.ok(etag && etag.startsWith('W/"'));
+  const s1Body = await s1.json();
+  assert.equal(s1Body.memoryHit, true);
+  assert.equal(kvGetCalls, getsBeforeSearch, "Hot memory index must avoid redundant KV.get()");
+
+  const s304 = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=iss&limit=3", {
+      headers: { "if-none-match": etag }
+    }),
+    { env: mockEnv }
+  );
+  assert.equal(s304.status, 304);
+
+  // 2) Batch multi-satellite TLE endpoint resolves multiple NORAD IDs in one round-trip
+  const batchRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/tle?catnrs=25544,48274"),
+    { env: mockEnv }
+  );
+  assert.equal(batchRes.status, 200);
+  const batchJson = await batchRes.json();
+  assert.equal(batchJson.ok, true);
+  assert.equal(batchJson.count, 2);
+  assert.deepEqual(
+    batchJson.satellites.map(s => s.catnr),
+    [25544, 48274]
+  );
+
+  // 3) Streaming readBoundedJson cancels chunked streams exceeding maxBytes with HTTP 413
+  const oversizeStream = new ReadableStream({
+    start(ctrl) {
+      ctrl.enqueue(new Uint8Array(600));
+      ctrl.enqueue(new Uint8Array(600));
+      ctrl.close();
+    }
+  });
+  await assert.rejects(
+    () =>
+      readBoundedJson(
+        new Request("https://earth-orbit-lab.pages.dev/api/share", {
+          method: "POST",
+          body: oversizeStream,
+          duplex: "half"
+        }),
+        1024
+      ),
+    err => err && err.status === 413
+  );
+
+  // 4) SHA-256 content-addressed idempotent /api/share + prototype key stripping + immutable ETag 304
+  const snapA = { mode: "altitudes", hp: 520, ha: 540, inc: 97.5 };
+  const snapSameDiffOrder = { inc: 97.5, ha: 540, hp: 520, mode: "altitudes" };
+  const putsBefore = kvPutCalls;
+  const share1 = await (
+    await handleApiRequest(
+      new Request("https://earth-orbit-lab.pages.dev/api/share", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.42" },
+        body: JSON.stringify({ snapshot: snapA })
+      }),
+      { env: mockEnv }
+    )
+  ).json();
+  assert.equal(share1.deduplicated, false);
+
+  const share2 = await (
+    await handleApiRequest(
+      new Request("https://earth-orbit-lab.pages.dev/api/share", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.42" },
+        body: JSON.stringify({ snapshot: snapSameDiffOrder })
+      }),
+      { env: mockEnv }
+    )
+  ).json();
+  assert.equal(share2.id, share1.id, "Identical canonical snapshot must produce identical SHA-256 ID");
+  assert.equal(share2.deduplicated, true);
+  assert.equal(kvPutCalls, putsBefore + 1, "Deduplicated share must not re-write KV");
+
+  const getShare = await handleApiRequest(
+    new Request(`https://earth-orbit-lab.pages.dev/api/share?id=${share1.id}`),
+    { env: mockEnv }
+  );
+  assert.equal(getShare.status, 200);
+  assert.match(getShare.headers.get("cache-control") || "", /immutable/);
+  const shareEtag = getShare.headers.get("etag");
+  const getShare304 = await handleApiRequest(
+    new Request(`https://earth-orbit-lab.pages.dev/api/share?id=${share1.id}`, {
+      headers: { "if-none-match": shareEtag }
+    }),
+    { env: mockEnv }
+  );
+  assert.equal(getShare304.status, 304);
+
+  // 5) 24h SGP4 Conjunction / Closest-Point-of-Approach (CPA) screening endpoint
+  const cpaRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/conjunction", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        catnrA: 25544,
+        catnrB: 48274,
+        startUtcMs: Date.UTC(2026, 10, 16, 0, 0, 0),
+        hours: 12
+      })
+    }),
+    { env: mockEnv }
+  );
+  assert.equal(cpaRes.status, 200);
+  const cpaJson = await cpaRes.json();
+  assert.equal(cpaJson.ok, true);
+  assert.ok(cpaJson.cpa.minRangeKm > 0 && cpaJson.cpa.minRangeKm < 15000);
+  assert.ok(cpaJson.cpa.relSpeedKmS > 0 && cpaJson.cpa.relSpeedKmS < 18);
+
+  // Identical TLE pair has 0.0 km CPA separation
+  const iss = LIVE_TLE_SATELLITES.find(s => s.catnr === 25544);
+  const selfCpa = scanTLEConjunction24h(
+    `${iss.name}\n${iss.line1}\n${iss.line2}`,
+    `${iss.name}\n${iss.line1}\n${iss.line2}`,
+    { startUtcMs: Date.UTC(2026, 10, 16, 0, 0, 0), hours: 2 }
+  );
+  assert.ok(selfCpa.minRangeKm < 1e-6);
 });
