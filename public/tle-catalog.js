@@ -127,6 +127,11 @@ export const BILINGUAL_SAT_KEYWORDS = {
   陆地: ["landsat"],
   遥感: ["yaogan", "landsat", "sentinel", "gaofen"],
   高分: ["gaofen"],
-  伽利略: ["gsat"],
-  导航: ["beidou", "gps", "gsat", "cosmos"]
+  伽利略: ["gsat", "galileo"],
+  格洛纳斯: ["cosmos", "glonass"],
+  导航: ["beidou", "gps", "gsat", "galileo", "cosmos", "navstar"],
+  业余: ["ao-", "so-", "io-", "lilac", "xw-", "cas-", "funcube"],
+  火腿: ["ao-", "so-", "io-", "lilac", "xw-", "cas-"],
+  紫丁香: ["lilacsat"],
+  希望: ["xw-"]
 };

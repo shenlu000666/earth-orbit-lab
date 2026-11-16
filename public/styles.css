@@ -735,12 +735,19 @@ input[type="range"]::-moz-range-thumb {
   padding: 4px;
 }
 
+.search-result-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .search-result-btn {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 6px 8px;
   border: none;
   border-radius: 6px;
@@ -749,6 +756,38 @@ input[type="range"]::-moz-range-thumb {
   font-size: 0.73rem;
   text-align: left;
   cursor: pointer;
+}
+
+.search-result-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-add-sec-btn {
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 0.65rem;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--emerald);
+  cursor: pointer;
+}
+
+.search-add-sec-btn:hover {
+  background: rgba(52, 211, 153, 0.25);
+}
+
+.edge-output.tle-age-warn {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: var(--amber);
+}
+
+.baseline-banner {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(167, 139, 250, 0.1);
 }
 
 .search-result-btn:hover {

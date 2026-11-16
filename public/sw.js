@@ -1,4 +1,4 @@
-const CACHE_NAME = "earth-orbit-lab-v3";
+const CACHE_NAME = "earth-orbit-lab-v4";
 const CORE_SHELL = ["/", "/index.html", "/styles.css", "/dist/app.js", "/favicon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", event => {

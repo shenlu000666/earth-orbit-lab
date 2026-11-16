@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#050914" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化平台（Earth Orbit Lab v3.0）：支持 Three.js WebGL 真实地球日夜灯光渲染、全链路 CelesTrak SGP4 星历递推、WGS-84 大地坐标、脉冲霍曼与电推进 Edelbaum 异面变轨、大气阻力寿命估算、Walker 星座与地面站肉眼可见过境预报。"
+    content="地球卫星轨道计算与测控可视化平台（Earth Orbit Lab v4.0）：支持 WebGL 日夜地球、ECI/ECEF/星载跟随视角、全链路 SGP4 递推、脉冲霍曼与电推三维螺旋变轨、地面测控站自定义开关与多站接力网络、射频多普勒频移及矢量科研出图。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab v3.0" />
+  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab v4.0" />
   <meta
     property="og:description"
     content="WebGL 真实日夜地球 · 全链路 SGP4 实时追踪 · 霍曼/电推异面变轨与阻力衰减 · 多星星间链路与科研双主题。"
@@ -38,7 +38,7 @@
       <div>
         <div class="brand-title-row">
           <h1>地球卫星轨道计算与测控平台</h1>
-          <span class="version-tag">v3.0</span>
+          <span class="version-tag">v4.0</span>
         </div>
         <p class="subtitle">WebGL 真实地球 · 全链路 SGP4 递推 · 脉冲/电推异面机动与测控过境分析</p>
       </div>
@@ -97,8 +97,12 @@
             <small>URL 参数</small>
           </button>
           <button type="button" id="exportPngBtn" class="dropdown-item" role="menuitem">
-            <span>📷 导出高清双视图科研快照</span>
+            <span>📷 导出高清四联科研快照</span>
             <small>1600×900 PNG</small>
+          </button>
+          <button type="button" id="exportSvgBtn" class="dropdown-item" role="menuitem">
+            <span>📐 导出无损矢量学术图表</span>
+            <small>SVG 论文插图</small>
           </button>
           <div class="dropdown-divider"></div>
           <button type="button" id="exportCsvBtn" class="dropdown-item" role="menuitem">
@@ -232,29 +236,41 @@
         <section class="panel-section">
           <div class="section-header">
             <h2>轨道根数调节</h2>
-            <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
+            <div class="inline-row">
               <button
                 type="button"
-                id="modeAltBtn"
-                role="tab"
-                aria-selected="true"
-                aria-controls="altInputsGroup"
-                class="seg-btn active"
+                id="lockBaselineBtn"
+                class="btn-small"
+                title="将当前轨道锁定为基准方案 A，调节新参数时实时对比周期、幅宽与变轨 Δv 差值"
               >
-                近/远地点高度
+                📌 锁定基准 A
               </button>
-              <button
-                type="button"
-                id="modeKepBtn"
-                role="tab"
-                aria-selected="false"
-                aria-controls="kepInputsGroup"
-                class="seg-btn"
-              >
-                半长轴 / 偏心率
-              </button>
+              <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
+                <button
+                  type="button"
+                  id="modeAltBtn"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="altInputsGroup"
+                  class="seg-btn active"
+                >
+                  近/远地点
+                </button>
+                <button
+                  type="button"
+                  id="modeKepBtn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="kepInputsGroup"
+                  class="seg-btn"
+                >
+                  a / e
+                </button>
+              </div>
             </div>
           </div>
+
+          <div id="baselineDiffBanner" class="isl-readout baseline-banner hidden" role="status"></div>
 
           <!-- Mode: Altitudes -->
           <div id="altInputsGroup" class="input-group-stack" role="tabpanel" aria-labelledby="modeAltBtn">
@@ -739,6 +755,14 @@
                 >
                   覆盖足迹圈
                 </button>
+                <button
+                  type="button"
+                  id="toggleSwathBtn"
+                  class="chip-btn"
+                  title="沿星下点轨迹渲染传感器/遥感有效刈幅覆盖走廊带"
+                >
+                  刈幅走廊
+                </button>
               </div>
             </div>
           </div>
@@ -892,7 +916,7 @@
 
   <footer class="footer">
     <span>基准常数：μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 (WGS-84) · J₂ = 1.08262668×10⁻³</span>
-    <span>Earth Orbit Lab v3.0 · GitHub 关联 Cloudflare 全球边缘自动构建发布</span>
+    <span>Earth Orbit Lab v4.0 · GitHub 关联 Cloudflare 全球边缘自动构建发布</span>
   </footer>
 
   <script type="module" src="/dist/app.js"></script>

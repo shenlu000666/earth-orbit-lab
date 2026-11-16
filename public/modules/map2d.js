@@ -141,6 +141,8 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     stationLook,
     minElevationDeg = 10,
     showFootprint = true,
+    showSwathCorridor = false,
+    baselineGroundTrack = [],
     constellationData,
     secondarySatellites = [],
     hoverTrackPoint = null
@@ -193,6 +195,53 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     }
 
     if (!orbitResult || groundTrack.length === 0) return;
+
+    // Optional A/B Locked Baseline Reference Ground Track (dashed)
+    if (Array.isArray(baselineGroundTrack) && baselineGroundTrack.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = theme === "paper" ? "rgba(100, 116, 139, 0.55)" : "rgba(148, 163, 184, 0.48)";
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      for (let i = 0; i < baselineGroundTrack.length; i++) {
+        const pt = baselineGroundTrack[i];
+        const [bx, by] = lonLatToXY(pt.lonDeg, pt.latDeg, W, H);
+        if (i === 0 || Math.abs(pt.lonDeg - baselineGroundTrack[i - 1].lonDeg) > 170) ctx.moveTo(bx, by);
+        else ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Optional Sensor Swath Corridor Ribbon along Ground Track
+    if (showSwathCorridor) {
+      const swathCentralRad = computeElevationFootprintAngle(orbitResult.instantaneous.radiusKm, minElevationDeg);
+      const swathWidthPx = Math.max(4, Math.min(H * 0.65, ((swathCentralRad * 2) / Math.PI) * H));
+      ctx.save();
+      ctx.strokeStyle = theme === "paper" ? "rgba(2, 132, 199, 0.14)" : "rgba(56, 189, 248, 0.14)";
+      ctx.lineWidth = swathWidthPx;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      for (let i = 0; i < groundTrack.length; i++) {
+        const pt = groundTrack[i];
+        const [x, y] = lonLatToXY(pt.lonDeg, pt.latDeg, W, H);
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          const prev = groundTrack[i - 1];
+          if (Math.abs(pt.lonDeg - prev.lonDeg) > 160) {
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Ground track path
     ctx.strokeStyle = pal.trackPrimary;

@@ -40,6 +40,7 @@ import {
   exportEphemerisCSV,
   exportCCSDSOem,
   exportPassCalendarIcs,
+  exportAcademicVectorSVG,
   exportCompositeSnapshotPNG
 } from "./modules/exporters.js";
 
@@ -81,6 +82,8 @@ const state = {
   workbenchTab: "orbit",
   stationEnabled: localStorage.getItem("orbit_station_enabled") !== "0",
   showFootprint2d: true,
+  showSwathCorridor2d: false,
+  baselineOrbit: null,
   pickStationArmed: false,
   sourceMode: "preset", // "preset" | "tle"
   activeTleRaw: "",
@@ -97,6 +100,7 @@ const state = {
   walkerId: "single",
   constellationData: { satellites: [], planeRings: [], visibleAtStationCount: 0 },
   secondarySatIds: [],
+  customSecondarySats: [],
   secondarySatellites: [],
   mode: "altitudes",
   activePresetId: "iss",
@@ -164,6 +168,7 @@ const els = {
   exportOemBtn: document.getElementById("exportOemBtn"),
   exportIcsBtn: document.getElementById("exportIcsBtn"),
   exportPngBtn: document.getElementById("exportPngBtn"),
+  exportSvgBtn: document.getElementById("exportSvgBtn"),
   shareCloudBtn: document.getElementById("shareCloudBtn"),
   shareUrlBtn: document.getElementById("shareUrlBtn"),
   wbTabOrbitBtn: document.getElementById("wbTabOrbitBtn"),
@@ -187,6 +192,8 @@ const els = {
   tleTextarea: document.getElementById("tleTextarea"),
   applyTleBtn: document.getElementById("applyTleBtn"),
   tleStatusOutput: document.getElementById("tleStatusOutput"),
+  lockBaselineBtn: document.getElementById("lockBaselineBtn"),
+  baselineDiffBanner: document.getElementById("baselineDiffBanner"),
   modeAltBtn: document.getElementById("modeAltBtn"),
   modeKepBtn: document.getElementById("modeKepBtn"),
   altInputsGroup: document.getElementById("altInputsGroup"),
@@ -232,6 +239,7 @@ const els = {
   networkCoverageReadout: document.getElementById("networkCoverageReadout"),
   toggleStationQuickBtn: document.getElementById("toggleStationQuickBtn"),
   toggleFootprintBtn: document.getElementById("toggleFootprintBtn"),
+  toggleSwathBtn: document.getElementById("toggleSwathBtn"),
   clearMultiSatBtn: document.getElementById("clearMultiSatBtn"),
   multiSatList: document.getElementById("multiSatList"),
   islReadoutBox: document.getElementById("islReadoutBox"),
@@ -769,15 +777,27 @@ function initPresetsAndCatalogs() {
   refreshStationSelectOptions();
 }
 
+const SEC_SAT_PALETTE = ["#fb7185", "#38bdf8", "#34d399", "#facc15", "#c084fc", "#fb923c"];
+
+function getSecondaryCatalogPool() {
+  const map = new Map();
+  for (const s of LIVE_TLE_SATELLITES) map.set(s.id, s);
+  for (const c of state.customSecondarySats) map.set(c.id, c);
+  return map;
+}
+
 function renderMultiSatChips() {
   if (!els.multiSatList) return;
-  els.multiSatList.innerHTML = LIVE_TLE_SATELLITES.slice(0, 8)
+  const baseList = LIVE_TLE_SATELLITES.slice(0, 8);
+  const extraCustom = state.customSecondarySats.filter(c => !baseList.some(b => b.id === c.id));
+  const combined = [...baseList, ...extraCustom];
+  els.multiSatList.innerHTML = combined
     .map(sat => {
       const selected = state.secondarySatIds.includes(sat.id);
       return `
         <button type="button" class="multi-sat-chip ${selected ? "selected" : ""}" data-sec-sat="${sat.id}">
           <span class="multi-sat-dot" style="background:${sat.color || "#fb7185"}"></span>
-          <span>${sat.shortName || sat.name}</span>
+          <span>${sat.shortName || sat.name.slice(0, 10)}</span>
         </button>
       `;
     })
@@ -951,12 +971,21 @@ function applyTleFromTextarea(sourceLabel = "手动输入 TLE") {
     syncInputsFromState();
     if (webglCtrl) webglCtrl.resetCamera(state.orbitResult, state.showTransfer3d);
 
+    const ageDays = Math.abs(prop.epochAgeHours || 0) / 24;
+    const staleWarn =
+      ageDays > 7
+        ? ` | ⚠ 星历历元距仿真时刻已偏离 ${fmt(ageDays, 1)} 天（建议点击「📡 同步」获取最新星历以减小 SGP4 阻力外推偏差）`
+        : "";
+    els.tleStatusOutput.classList.toggle("tle-age-warn", ageDays > 7);
+
     els.tleStatusOutput.textContent =
       `[全链路 SGP4 锁定: ${prop.satName}] 来源: ${sourceLabel} | ` +
       `历元: ${prop.epochIso.slice(0, 16).replace("T", " ")} UTC | ` +
       `Brouwer 平均高度: ${fmt(prop.meanElements.perigeeAltKm, 1)} × ${fmt(prop.meanElements.apogeeAltKm, 1)} km ` +
-      `(瞬时密切: ${fmt(prop.elements.perigeeAltKm, 1)} × ${fmt(prop.elements.apogeeAltKm, 1)} km)`;
+      `(瞬时密切: ${fmt(prop.elements.perigeeAltKm, 1)} × ${fmt(prop.elements.apogeeAltKm, 1)} km)` +
+      staleWarn;
   } catch (err) {
+    els.tleStatusOutput.classList.remove("tle-age-warn");
     els.tleStatusOutput.textContent = `TLE 解析失败：${err.message}`;
   }
 }
@@ -1301,6 +1330,8 @@ function buildEngineeringSnapshot() {
     minElevationDeg: state.minElevationDeg,
     walkerId: state.walkerId,
     secondarySatIds: state.secondarySatIds,
+    customSecondarySats: state.customSecondarySats,
+    showSwathCorridor2d: state.showSwathCorridor2d,
     epochUtcMs: state.epochUtcMs,
     simElapsedSec: state.simElapsedSec
   };
@@ -1382,9 +1413,16 @@ async function hydrateCloudSnapshotIfPresent() {
     if (Number.isFinite(snap.targetAltKm)) state.targetAltKm = snap.targetAltKm;
     if (Number.isFinite(snap.targetInclinationDeg)) state.targetInclinationDeg = snap.targetInclinationDeg;
     if (snap.walkerId) state.walkerId = snap.walkerId;
+    if (Array.isArray(snap.customSecondarySats)) {
+      state.customSecondarySats = snap.customSecondarySats.slice(0, 8);
+    }
     if (Array.isArray(snap.secondarySatIds)) {
-      state.secondarySatIds = snap.secondarySatIds.slice(0, 4);
+      state.secondarySatIds = snap.secondarySatIds.slice(0, 6);
       renderMultiSatChips();
+    }
+    if (typeof snap.showSwathCorridor2d === "boolean") {
+      state.showSwathCorridor2d = snap.showSwathCorridor2d;
+      els.toggleSwathBtn?.classList.toggle("active", state.showSwathCorridor2d);
     }
     if (Number.isFinite(snap.epochUtcMs)) state.epochUtcMs = snap.epochUtcMs;
     if (Number.isFinite(snap.simElapsedSec)) state.simElapsedSec = snap.simElapsedSec;
@@ -1448,14 +1486,22 @@ function exportSnapshotPNG() {
   renderActive3DView();
   drawGroundTrackMap();
   drawOrbitProfileChart();
+  drawSkyplotView();
   const src3d = state.renderEngine === "webgl" && webglCtrl ? els.orbitWebglCanvas : els.orbit3dCanvas;
   exportCompositeSnapshotPNG({
     state,
     simClockText: formatClockFull(getSimUtcMs()),
     src3dCanvas: src3d,
     groundTrackCanvas: els.groundTrackCanvas,
-    orbitProfileCanvas: els.orbitProfileCanvas
+    orbitProfileCanvas: els.orbitProfileCanvas,
+    skyplotCanvas: els.skyplotCanvas
   });
+}
+
+function exportAcademicSvgFile() {
+  if (!state.orbitResult) return;
+  els.exportDropdown.classList.add("hidden");
+  exportAcademicVectorSVG({ state, station: state.stationEnabled ? getActiveStation() : null });
 }
 
 function setupControls() {
@@ -1508,6 +1554,38 @@ function setupControls() {
   els.toggleFootprintBtn?.addEventListener("click", () => {
     state.showFootprint2d = !state.showFootprint2d;
     els.toggleFootprintBtn.classList.toggle("active", state.showFootprint2d);
+    markDirty({ map2d: true });
+    drawGroundTrackMap();
+  });
+  els.toggleSwathBtn?.addEventListener("click", () => {
+    state.showSwathCorridor2d = !state.showSwathCorridor2d;
+    els.toggleSwathBtn.classList.toggle("active", state.showSwathCorridor2d);
+    markDirty({ map2d: true });
+    drawGroundTrackMap();
+  });
+
+  // A/B Orbit Baseline Lock Toggle
+  els.lockBaselineBtn?.addEventListener("click", () => {
+    if (state.baselineOrbit) {
+      state.baselineOrbit = null;
+      els.lockBaselineBtn.classList.remove("active");
+      els.lockBaselineBtn.textContent = "📌 锁定基准 A";
+    } else if (state.orbitResult) {
+      const label =
+        state.sourceMode === "tle" && state.activeTleName
+          ? state.activeTleName.slice(0, 12)
+          : `${Math.round(state.orbitResult.elements.perigeeAltKm)}×${Math.round(
+              state.orbitResult.elements.apogeeAltKm
+            )}km`;
+      state.baselineOrbit = {
+        label,
+        orbitResult: structuredClone(state.orbitResult),
+        groundTrack: state.groundTrack.slice()
+      };
+      els.lockBaselineBtn.classList.add("active");
+      els.lockBaselineBtn.textContent = "✕ 解除基准 A";
+    }
+    if (state.orbitResult) updateTelemetryUI(state.orbitResult);
     markDirty({ map2d: true });
     drawGroundTrackMap();
   });
@@ -1718,8 +1796,9 @@ function setupControls() {
   els.exportOemBtn.addEventListener("click", exportCCSDSOemFile);
   els.exportIcsBtn.addEventListener("click", exportPassCalendarIcsFile);
   els.exportPngBtn.addEventListener("click", exportSnapshotPNG);
+  els.exportSvgBtn?.addEventListener("click", exportAcademicSvgFile);
 
-  // Global Satellite Bilingual Fuzzy Search (Cloudflare KV + local fallback)
+  // Global Satellite Bilingual Fuzzy Search (Cloudflare KV + local fallback + 1-click Add to Multi-Sat ISL!)
   let searchTimer = null;
   let latestSearchHits = [];
   const renderSearchHits = (hits, sourceTag = "") => {
@@ -1733,10 +1812,15 @@ function setupControls() {
     els.satSearchResults.innerHTML = latestSearchHits
       .map(
         (sat, idx) => `
-        <button type="button" class="search-result-btn" data-hit-idx="${idx}" role="option">
-          <span>${sat.name}</span>
-          <small>#${sat.catnr}${sat.incDeg ? ` · ${sat.incDeg}°` : ""}${sourceTag}</small>
-        </button>
+        <div class="search-result-row">
+          <button type="button" class="search-result-btn" data-hit-idx="${idx}" role="option" title="点击将该卫星设为主追踪星">
+            <span>${sat.name}</span>
+            <small>#${sat.catnr}${sat.incDeg ? ` · ${sat.incDeg}°` : ""}${sourceTag}</small>
+          </button>
+          <button type="button" class="search-add-sec-btn" data-add-sec-idx="${idx}" title="将该卫星直接加入同屏副星对比与三维星间链路 (ISL)">
+            +副星
+          </button>
+        </div>
       `
       )
       .join("");
@@ -1773,7 +1857,52 @@ function setupControls() {
     }, 200);
   });
 
-  els.satSearchResults?.addEventListener("click", e => {
+  els.satSearchResults?.addEventListener("click", async e => {
+    const addSecBtn = e.target.closest("[data-add-sec-idx]");
+    if (addSecBtn) {
+      const hit = latestSearchHits[Number(addSecBtn.dataset.addSecIdx)];
+      if (!hit) return;
+      let line1 = hit.line1;
+      let line2 = hit.line2;
+      if (!line1 || !line2) {
+        try {
+          const r = await fetch(`/api/tle?catnr=${encodeURIComponent(hit.catnr)}`);
+          const d = await r.json();
+          if (d.ok) {
+            line1 = d.line1;
+            line2 = d.line2;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!line1 || !line2) return;
+
+      const curatedMatch = LIVE_TLE_SATELLITES.find(s => s.catnr === Number(hit.catnr));
+      const secId = curatedMatch ? curatedMatch.id : `cat-${hit.catnr}`;
+      if (!curatedMatch && !state.customSecondarySats.some(c => c.id === secId)) {
+        const color = SEC_SAT_PALETTE[state.customSecondarySats.length % SEC_SAT_PALETTE.length];
+        state.customSecondarySats.push({
+          id: secId,
+          catnr: Number(hit.catnr),
+          name: hit.name,
+          shortName: hit.name.split("·")[0].trim().slice(0, 10),
+          color,
+          line1,
+          line2
+        });
+        if (state.customSecondarySats.length > 8) state.customSecondarySats.shift();
+      }
+      if (!state.secondarySatIds.includes(secId)) {
+        if (state.secondarySatIds.length >= 6) state.secondarySatIds.shift();
+        state.secondarySatIds.push(secId);
+      }
+      addSecBtn.textContent = "✓ 已加";
+      renderMultiSatChips();
+      recomputeAll({ commitValues: false, recomputePasses: false });
+      return;
+    }
+
     const btn = e.target.closest("[data-hit-idx]");
     if (!btn) return;
     const hit = latestSearchHits[Number(btn.dataset.hitIdx)];
@@ -1799,7 +1928,7 @@ function setupControls() {
     if (idx >= 0) {
       state.secondarySatIds.splice(idx, 1);
     } else {
-      if (state.secondarySatIds.length >= 4) state.secondarySatIds.shift();
+      if (state.secondarySatIds.length >= 6) state.secondarySatIds.shift();
       state.secondarySatIds.push(satId);
     }
     renderMultiSatChips();
@@ -1808,6 +1937,7 @@ function setupControls() {
 
   els.clearMultiSatBtn?.addEventListener("click", () => {
     state.secondarySatIds = [];
+    state.customSecondarySats = [];
     state.secondarySatellites = [];
     renderMultiSatChips();
     recomputeAll({ commitValues: false, recomputePasses: false });
@@ -2300,9 +2430,10 @@ function updateEnvironmentAtSimTime(res) {
   if (state.secondarySatIds.length > 0) {
     const pR = res.instantaneous.rEciKm;
     const pV = res.instantaneous.vEciKmS;
+    const secPool = getSecondaryCatalogPool();
     const secList = [];
     for (const id of state.secondarySatIds) {
-      const sat = LIVE_TLE_SATELLITES.find(s => s.id === id);
+      const sat = secPool.get(id);
       if (!sat) continue;
       try {
         const rawTle = `${sat.name}\n${sat.line1}\n${sat.line2}`;
@@ -2559,6 +2690,34 @@ function updateTelemetryUI(res) {
     els.profileSummaryPill,
     `真实地影 ${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈`
   );
+
+  // A/B Baseline Orbit Comparison Diff Banner
+  if (els.baselineDiffBanner) {
+    if (!state.baselineOrbit?.orbitResult) {
+      els.baselineDiffBanner.classList.add("hidden");
+    } else {
+      els.baselineDiffBanner.classList.remove("hidden");
+      const baseRes = state.baselineOrbit.orbitResult;
+      const dT = kin.periodMin - baseRes.kinematics.periodMin;
+      const dHp = el.perigeeAltKm - baseRes.elements.perigeeAltKm;
+      const dHa = el.apogeeAltKm - baseRes.elements.apogeeAltKm;
+      const baseSwath =
+        EARTH.R_EQ * computeElevationFootprintAngle(baseRes.instantaneous.radiusKm, state.minElevationDeg);
+      const dSwath = effSwathKm - baseSwath;
+      const dDv = hohmann.activeDvKmS - baseRes.hohmann.activeDvKmS;
+      const sgn = v => (v >= 0 ? `+${fmt(v, 2)}` : fmt(v, 2));
+      els.baselineDiffBanner.innerHTML = `
+        <div class="isl-row">
+          <span>📌 基准 A: <strong>${state.baselineOrbit.label}</strong></span>
+          <span>ΔT: ${sgn(dT)} min</span>
+        </div>
+        <div class="isl-row">
+          <span>Δh: ${dHp >= 0 ? "+" : ""}${Math.round(dHp)} / ${dHa >= 0 ? "+" : ""}${Math.round(dHa)} km</span>
+          <span>Δ幅宽: ${dSwath >= 0 ? "+" : ""}${Math.round(dSwath)} km · Δv: ${sgn(dDv)}</span>
+        </div>
+      `;
+    }
+  }
 
   if (state.stationLook) {
     const lk = state.stationLook;
@@ -2888,6 +3047,8 @@ function drawGroundTrackMap() {
     stationLook: state.stationEnabled ? state.stationLook : null,
     minElevationDeg: state.minElevationDeg,
     showFootprint: state.showFootprint2d,
+    showSwathCorridor: state.showSwathCorridor2d,
+    baselineGroundTrack: state.baselineOrbit?.groundTrack || [],
     constellationData: state.constellationData,
     secondarySatellites: state.secondarySatellites,
     hoverTrackPoint: state.hoverTrackPoint

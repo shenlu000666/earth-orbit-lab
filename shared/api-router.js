@@ -17,14 +17,40 @@ const TLE_HTTP_HEADERS = {
 
 const MAX_POST_BODY_BYTES = 32 * 1024;
 const MAX_SHARE_BYTES = 16 * 1024;
-const KV_CATALOG_KEY = "catalog:v1";
+const KV_CATALOG_KEY = "catalog:v2";
 const KV_CATALOG_TTL_SEC = 4 * 3600;
 const KV_SHARE_TTL_SEC = 90 * 86400;
+const SHARE_RATE_WINDOW_MS = 60 * 1000;
+const MAX_SHARE_WRITES_PER_MIN = 15;
 
-const CELESTRAK_GROUPS = ["stations", "visual", "weather", "beidou", "science"];
+const CELESTRAK_GROUPS = ["stations", "visual", "weather", "beidou", "gnss", "amateur", "science"];
 
 // Ephemeral fallback store for local dev / unit tests when ORBIT_KV is not injected
 const memoryShareFallback = new Map();
+const shareWriteRateMap = new Map();
+
+function checkShareWriteRateLimit(request, maxPerMin = MAX_SHARE_WRITES_PER_MIN) {
+  const clientIp =
+    request.headers.get("cf-connecting-ip") ||
+    (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
+    "anonymous-edge";
+  const now = Date.now();
+  if (shareWriteRateMap.size > 1000) {
+    for (const [k, stamps] of shareWriteRateMap.entries()) {
+      if (!stamps.length || now - stamps[stamps.length - 1] > SHARE_RATE_WINDOW_MS) {
+        shareWriteRateMap.delete(k);
+      }
+    }
+  }
+  const recent = (shareWriteRateMap.get(clientIp) || []).filter(ts => now - ts < SHARE_RATE_WINDOW_MS);
+  if (recent.length >= maxPerMin) {
+    const retryAfterSec = Math.max(1, Math.ceil((SHARE_RATE_WINDOW_MS - (now - recent[0])) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  recent.push(now);
+  shareWriteRateMap.set(clientIp, recent);
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 function escapeXml(str) {
   return String(str || "")
@@ -133,7 +159,7 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
         existing.line2 = sat.line2;
         existing.incDeg = sat.incDeg;
         existing.revPerDay = sat.revPerDay;
-      } else if (merged.size < 2500) {
+      } else if (merged.size < 3500) {
         merged.set(sat.catnr, sat);
       }
     }
@@ -304,6 +330,20 @@ async function handleShareEndpoint(request, url, env) {
   }
 
   if (request.method === "POST") {
+    const rate = checkShareWriteRateLimit(request);
+    if (!rate.allowed) {
+      return Response.json(
+        {
+          ok: false,
+          error: `短链创建过于频繁，请 ${rate.retryAfterSec} 秒后再试`,
+          retryAfterSec: rate.retryAfterSec
+        },
+        {
+          status: 429,
+          headers: { ...JSON_HEADERS, "retry-after": String(rate.retryAfterSec) }
+        }
+      );
+    }
     try {
       const body = await readBoundedJson(request, MAX_SHARE_BYTES);
       const snapshot = body?.snapshot && typeof body.snapshot === "object" ? body.snapshot : body;
@@ -416,7 +456,7 @@ function handleOgCardEndpoint(url) {
   </g>
   <!-- Telemetry Copy -->
   <rect x="64" y="62" width="218" height="36" rx="18" fill="rgba(56,189,248,0.15)" stroke="#38bdf8"/>
-  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v3.0</text>
+  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v4.0</text>
   <text x="64" y="158" fill="#f8fafc" font-family="sans-serif" font-size="42" font-weight="bold">${escapeXml(title)}</text>
   <text x="64" y="204" fill="#94a3b8" font-family="sans-serif" font-size="22">WebGL 日夜地球 · 全链路 SGP4 · 脉冲/电推异面机动 · Cloudflare KV</text>
   <!-- KPI Cards -->
@@ -685,7 +725,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
     return Response.json(
       {
         ok: true,
-        version: "3.0.0",
+        version: "4.0.0",
         service: "earth-orbit-lab",
         platform,
         kvBound: Boolean(env?.ORBIT_KV),
@@ -702,8 +742,8 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       {
         openapi: "3.1.0",
         info: {
-          title: "Earth Orbit Lab v3.0 Edge Astrodynamics & KV API",
-          version: "3.0.0",
+          title: "Earth Orbit Lab v4.0 Edge Astrodynamics & KV API",
+          version: "4.0.0",
           description:
             "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, atmospheric drag, KV-backed CelesTrak global satellite search, engineering short-link snapshots, and dynamic SVG OG cards."
         },

@@ -40,6 +40,7 @@ import {
   parseBulkTleFeed,
   refreshSatelliteCatalogKV
 } from "../shared/api-router.js";
+import { generateAcademicVectorSVG } from "../public/modules/exporters.js";
 
 test("Kepler solver accurately inverts M = E - e sin(E) across circular and high-e orbits", () => {
   for (const e of [0, 0.001, 0.25, 0.74, 0.92]) {
@@ -325,15 +326,15 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   const refreshed = await refreshSatelliteCatalogKV(mockEnv, async () => new Response(sampleFeed, { status: 200 }));
   assert.equal(refreshed.source, "celestrak-kv-merged");
   assert.ok(refreshed.count >= 10);
-  assert.ok(kvMap.has("catalog:v1"));
+  assert.ok(kvMap.has("catalog:v2"));
 
-  // Health reports kvBound: true & version 3.0.0
+  // Health reports kvBound: true & version 4.0.0
   const healthRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/health"), {
     env: mockEnv
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "3.0.0");
+  assert.equal(healthJson.version, "4.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -459,4 +460,99 @@ test("V4-P1: Exact ECEF Earth-rotation RF Doppler shift, FSPL link budget & mult
   const netCov = evaluateGroundNetworkCoverage(iss, GROUND_STATIONS, { startUtcMs, hours: 24, stepSec: 60 });
   assert.ok(netCov.coveragePercent > singleCov.coveragePercent, "6-station network must exceed single-station coverage");
   assert.ok(netCov.maxGapSec <= singleCov.maxGapSec);
+});
+
+test("V4-P2: Publication vector SVG export, GNSS/Amateur bilingual search & /api/share sliding-window rate limit", async () => {
+  const sso = calculateOrbit(PRESET_ORBITS.find(p => p.id === "sso"));
+  const profile = sampleOrbitProfile(sso, [149597870.7, 0, 0], 60);
+  const passes = predictGroundPasses(sso, GROUND_STATIONS[0], {
+    startUtcMs: Date.UTC(2026, 10, 16, 0, 0, 0),
+    hours: 24,
+    minElevationDeg: 10
+  });
+
+  const paperSvg = generateAcademicVectorSVG({
+    state: {
+      theme: "paper",
+      stationEnabled: true,
+      minElevationDeg: 10,
+      orbitResult: sso,
+      orbitProfile: profile,
+      passes,
+      selectedPassIndex: 0
+    },
+    station: GROUND_STATIONS[0]
+  });
+  assert.ok(paperSvg.includes('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440"'));
+  assert.ok(paperSvg.includes('fill="#ffffff"'));
+
+  const pureOrbitSvg = generateAcademicVectorSVG({
+    state: {
+      theme: "dark",
+      stationEnabled: false,
+      minElevationDeg: 10,
+      orbitResult: sso,
+      orbitProfile: profile,
+      passes: [],
+      selectedPassIndex: 0
+    },
+    station: null
+  });
+  assert.ok(pureOrbitSvg.includes("纯轨道模式（地面测站已关闭）"));
+
+  // GNSS / Amateur bilingual catalog expansion check
+  const kvMap = new Map();
+  const mockEnv = {
+    ORBIT_KV: {
+      async get(k, t) {
+        const v = kvMap.get(k);
+        return v === undefined ? null : t === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) {
+        kvMap.set(k, String(v));
+      }
+    }
+  };
+  const gnssAmateurFeed = [
+    "GSAT0223 (GALILEO 27)",
+    "1 49809U 21116A   25061.10000000 -.00000035  00000+0  00000+0 0  9992",
+    "2 49809  55.8200 124.5100 0002400 180.0000 180.0000  1.70475120 19821",
+    "LILACSAT-2 (CAS-3H)",
+    "1 40908U 15049K   25061.20000000  .00008120  00000+0  41200-3 0  9995",
+    "2 40908  97.4510  45.1200 0011200  95.1200 265.1100 15.18241000512341"
+  ].join("\n");
+  await refreshSatelliteCatalogKV(mockEnv, async () => new Response(gnssAmateurFeed, { status: 200 }));
+
+  const galRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=%E4%BC%BD%E5%88%A9%E7%95%A5"),
+    { env: mockEnv }
+  );
+  const galJson = await galRes.json();
+  assert.ok(galJson.results.some(s => s.catnr === 49809));
+
+  const hamRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=%E7%B4%AB%E4%B8%81%E9%A6%99"),
+    { env: mockEnv }
+  );
+  const hamJson = await hamRes.json();
+  assert.ok(hamJson.results.some(s => s.catnr === 40908));
+
+  // Per-IP sliding-window rate limit on POST /api/share (15 allowed, 16th -> 429)
+  let lastStatus = 201;
+  for (let i = 0; i < 16; i++) {
+    const r = await handleApiRequest(
+      new Request("https://earth-orbit-lab.pages.dev/api/share", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.88"
+        },
+        body: JSON.stringify({ snapshot: { v: 4, seq: i } })
+      }),
+      { env: mockEnv }
+    );
+    lastStatus = r.status;
+    if (i < 15) assert.equal(r.status, 201);
+  }
+  assert.equal(lastStatus, 429);
 });
