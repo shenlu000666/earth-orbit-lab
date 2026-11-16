@@ -74,9 +74,9 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     octx.fillStyle = bg;
     octx.fillRect(0, 0, W, H);
 
-    // Graticule grid (30 deg)
+    // Hairline Graticule Grid (30 deg, earth.nullschool minimalist style)
     octx.strokeStyle = pal.graticule;
-    octx.lineWidth = 1;
+    octx.lineWidth = 0.65;
     for (let lon = -150; lon <= 150; lon += 30) {
       const [x] = lonLatToXY(lon, 0, W, H);
       octx.beginPath();
@@ -92,10 +92,11 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       octx.stroke();
     }
 
-    // Natural Earth 110m Global Coastlines (cached once!)
+    // Natural Earth 110m Global Coastlines (crisp 0.68px hairline vector!)
     octx.fillStyle = pal.landFill;
     octx.strokeStyle = pal.landStroke;
-    octx.lineWidth = 0.95;
+    octx.lineWidth = 0.68;
+    octx.lineJoin = "round";
     for (const ring of WORLD_LAND_RINGS) {
       octx.beginPath();
       for (let i = 0; i < ring.length; i++) {
@@ -109,20 +110,43 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       octx.stroke();
     }
 
-    // Equator reference line
+    // Equator reference hairline + micro perimeter coordinate ticks
     octx.strokeStyle = pal.equator;
-    octx.lineWidth = 1.1;
+    octx.lineWidth = 0.85;
     octx.beginPath();
     octx.moveTo(0, H / 2);
     octx.lineTo(W, H / 2);
     octx.stroke();
 
-    // Longitude axis labels
+    octx.strokeStyle = pal.axisLabel;
+    octx.lineWidth = 0.8;
+    for (let lon = -150; lon <= 150; lon += 30) {
+      const [tx] = lonLatToXY(lon, 0, W, H);
+      octx.beginPath();
+      octx.moveTo(tx, H - 4);
+      octx.lineTo(tx, H);
+      octx.moveTo(tx, 0);
+      octx.lineTo(tx, 3.5);
+      octx.stroke();
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const [, ty] = lonLatToXY(0, lat, W, H);
+      octx.beginPath();
+      octx.moveTo(0, ty);
+      octx.lineTo(4, ty);
+      octx.moveTo(W - 4, ty);
+      octx.lineTo(W, ty);
+      octx.stroke();
+    }
+
+    // Coordinate scale micro-labels
     octx.fillStyle = pal.axisLabel;
-    octx.font = "11px 'JetBrains Mono', Consolas, monospace";
-    octx.fillText("180°W", 8, H - 8);
-    octx.fillText("0°", W / 2 + 4, H - 8);
-    octx.fillText("180°E", W - 44, H - 8);
+    octx.font = "9.5px 'JetBrains Mono', Consolas, monospace";
+    octx.fillText("180°W", 7, H - 7);
+    octx.fillText("90°W", W * 0.25 + 3, H - 7);
+    octx.fillText("0°", W * 0.5 + 3, H - 7);
+    octx.fillText("90°E", W * 0.75 + 3, H - 7);
+    octx.fillText("180°E", W - 38, H - 7);
 
     staticLayer = off;
     cachedKey = key;
@@ -155,28 +179,44 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     // Blit cached static map layer in O(1)
     ctx.drawImage(base, 0, 0, W, H);
 
-    // Day/Night Solar Terminator Overlay + Subsolar Point
+    // Soft 3-Tier Twilight (Civil / Nautical / Astronomical) Solar Terminator + Subsolar Reticle
     if (sunInfo) {
       const { curve, darkPoleLat } = computeTerminatorCurve(
         sunInfo.subsolarLatDeg,
         sunInfo.subsolarLonDeg,
-        3
+        2
       );
       const [, darkPoleY] = lonLatToXY(0, darkPoleLat, W, H);
-      ctx.fillStyle = pal.nightShade;
-      ctx.beginPath();
-      curve.forEach(([lon, lat], idx) => {
-        const [x, y] = lonLatToXY(lon, lat, W, H);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.lineTo(W, darkPoleY);
-      ctx.lineTo(0, darkPoleY);
-      ctx.closePath();
-      ctx.fill();
+      const poleSign = darkPoleLat < 0 ? 1 : -1;
+      const tiers = theme === "paper"
+        ? [
+            [0, "rgba(15, 23, 42, 0.05)"],
+            [poleSign * (H * 0.032), "rgba(15, 23, 42, 0.06)"],
+            [poleSign * (H * 0.068), "rgba(15, 23, 42, 0.08)"]
+          ]
+        : [
+            [-poleSign * (H * 0.022), "rgba(2, 6, 18, 0.16)"],
+            [poleSign * (H * 0.018), "rgba(2, 6, 18, 0.22)"],
+            [poleSign * (H * 0.058), "rgba(1, 4, 12, 0.28)"]
+          ];
+
+      for (const [yShift, shadeStyle] of tiers) {
+        ctx.fillStyle = shadeStyle;
+        ctx.beginPath();
+        curve.forEach(([lon, lat], idx) => {
+          const [x, y] = lonLatToXY(lon, lat, W, H);
+          const sy = Math.max(0, Math.min(H, y + yShift));
+          if (idx === 0) ctx.moveTo(x, sy);
+          else ctx.lineTo(x, sy);
+        });
+        ctx.lineTo(W, darkPoleY);
+        ctx.lineTo(0, darkPoleY);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       ctx.strokeStyle = pal.terminatorStroke;
-      ctx.lineWidth = 1.15;
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
       curve.forEach(([lon, lat], idx) => {
         const [x, y] = lonLatToXY(lon, lat, W, H);
@@ -256,22 +296,63 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       ctx.restore();
     }
 
-    // Ground track path
-    ctx.strokeStyle = pal.trackPrimary;
-    ctx.lineWidth = 2.05;
-    ctx.beginPath();
-    for (let i = 0; i < groundTrack.length; i++) {
-      const pt = groundTrack[i];
-      const [x, y] = lonLatToXY(pt.lonDeg, pt.latDeg, W, H);
-      if (i === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        const prev = groundTrack[i - 1];
-        if (Math.abs(pt.lonDeg - prev.lonDeg) > 170) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+    // Time-Faded 3-Stage Ground Track (Immediate Bright Cyan -> Mid Orbit Indigo -> Future Orbit Tail) + Heading Chevrons
+    const nPts = groundTrack.length;
+    const split1 = Math.max(2, Math.floor(nPts * 0.34));
+    const split2 = Math.max(split1 + 1, Math.floor(nPts * 0.7));
+    const trackStages = [
+      { start: split2 - 1, end: nPts, color: pal.trackTail || pal.trackPrimary, width: 1.25, dash: [4, 3] },
+      { start: split1 - 1, end: split2, color: pal.trackMid || pal.trackPrimary, width: 1.75, dash: [] },
+      { start: 0, end: split1, color: pal.trackPrimary, width: 2.25, dash: [] }
+    ];
+
+    for (const seg of trackStages) {
+      ctx.save();
+      ctx.strokeStyle = seg.color;
+      ctx.lineWidth = seg.width;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (seg.dash.length) ctx.setLineDash(seg.dash);
+      ctx.beginPath();
+      for (let i = Math.max(0, seg.start); i < Math.min(nPts, seg.end); i++) {
+        const pt = groundTrack[i];
+        const [x, y] = lonLatToXY(pt.lonDeg, pt.latDeg, W, H);
+        if (i === Math.max(0, seg.start) || Math.abs(pt.lonDeg - groundTrack[i - 1].lonDeg) > 170) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Velocity heading micro-chevrons along Orbit 1
+    for (const frac of [0.14, 0.45]) {
+      const idx = Math.floor(nPts * frac);
+      if (idx > 0 && idx < nPts - 1) {
+        const a = groundTrack[idx - 1];
+        const b = groundTrack[idx + 1];
+        if (Math.abs(b.lonDeg - a.lonDeg) < 120) {
+          const [ax, ay] = lonLatToXY(a.lonDeg, a.latDeg, W, H);
+          const [bx, by] = lonLatToXY(b.lonDeg, b.latDeg, W, H);
+          const ang = Math.atan2(by - ay, bx - ax);
+          const mx = (ax + bx) * 0.5;
+          const my = (ay + by) * 0.5;
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(ang);
+          ctx.strokeStyle = pal.trackPrimary;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-4, -3.2);
+          ctx.lineTo(1.8, 0);
+          ctx.lineTo(-4, 3.2);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
-    ctx.stroke();
 
     const showStationLayer = Boolean(stationEnabled && activeStation);
 
@@ -434,15 +515,29 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       }
     }
 
-    // Primary Satellite Sub-point Marker
+    // Primary Satellite Tactical Reticle Sub-point Marker
+    ctx.save();
     ctx.fillStyle = pal.satHalo;
     ctx.beginPath();
-    ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 10.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = pal.satCore;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(sx - 9, sy);
+    ctx.lineTo(sx - 5.2, sy);
+    ctx.moveTo(sx + 5.2, sy);
+    ctx.lineTo(sx + 9, sy);
+    ctx.moveTo(sx, sy - 9);
+    ctx.lineTo(sx, sy - 5.2);
+    ctx.moveTo(sx, sy + 5.2);
+    ctx.lineTo(sx, sy + 9);
+    ctx.stroke();
     ctx.fillStyle = pal.satCore;
     ctx.beginPath();
-    ctx.arc(sx, sy, 4.7, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 3.8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
   }
 
   return { render };

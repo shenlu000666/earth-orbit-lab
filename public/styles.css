@@ -2142,18 +2142,39 @@ input:focus-visible {
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 768px) {
   .topbar {
-    padding: 8px 12px;
+    padding: 6px 10px;
+    gap: 6px;
   }
 
   .cmd-trigger-btn span,
-  .cmd-trigger-btn kbd {
+  .cmd-trigger-btn kbd,
+  #layoutModeBtn,
+  #regimeBadge,
+  #syncNowBtn span {
     display: none;
   }
 
+  .brand h1 {
+    font-size: 0.84rem;
+  }
+
   .workspace {
-    padding: 10px 12px;
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  #vizCard3d #orbitWebglCanvas,
+  #vizCard3d #orbit3dCanvas {
+    height: 46vh;
+    min-height: 310px;
+    aspect-ratio: auto;
+  }
+
+  .viz-header-3d .viz-title-block .hint,
+  .speed-label {
+    display: none;
   }
 
   .kpi-strip {
