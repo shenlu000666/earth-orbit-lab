@@ -228,9 +228,11 @@ export function sampleTLEOrbitProfile(rawText, startUtcMs = Date.now(), steps = 
 
     samples.push({
       tSec,
+      rEciKm: rEci,
       altKm: sub.altKm,
       speedKmS,
       latDeg: sub.latDeg,
+      lonDeg: sub.lonDeg,
       inShadow: shadow.inShadow,
       shadowState: shadow.state
     });

@@ -651,7 +651,7 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
     state.orbitProfile =
       state.sourceMode === "tle" && state.activeTleRaw
         ? sampleTLEOrbitProfile(state.activeTleRaw, simMs, 120)
-        : sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120);
+        : sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120, state.gmstRad);
   }
   if (recomputePasses) {
     recomputePassesAndRender();
@@ -2217,6 +2217,9 @@ function setupControls() {
       updateEnvironmentAtSimTime(state.orbitResult);
       recomputePassesAndRender();
       updateTelemetryUI(state.orbitResult);
+      if (webglCtrl && state.cameraFrame !== "chase") {
+        webglCtrl.flyToStation(getActiveStation(), state.gmstRad, state.orbitResult);
+      }
     }
     markDirty({ all: true });
     syncUrlWithState();
@@ -2406,6 +2409,9 @@ function setupControls() {
           if (state.orbitResult) updateEnvironmentAtSimTime(state.orbitResult);
           recomputePassesAndRender();
           if (state.orbitResult) updateTelemetryUI(state.orbitResult);
+          if (webglCtrl && state.cameraFrame !== "chase") {
+            webglCtrl.flyToStation(gs, state.gmstRad, state.orbitResult);
+          }
           markDirty({ all: true });
           syncUrlWithState();
           return;
@@ -2438,7 +2444,68 @@ function setupControls() {
     }
   });
 
-  // 1-Orbit Profile Chart Hover
+  // 3D WebGL Raycasting Hover Tooltip & Click-to-Target Inspection
+  const wCanvas = els.orbitWebglCanvas;
+  let webglDownX = 0;
+  let webglDownY = 0;
+  wCanvas?.addEventListener("pointerdown", e => {
+    webglDownX = e.clientX;
+    webglDownY = e.clientY;
+    els.hud3dPickTooltip?.classList.add("hidden");
+  });
+  wCanvas?.addEventListener("pointermove", e => {
+    if (!webglCtrl || e.buttons !== 0) return;
+    const picked = webglCtrl.pickAtClientXY(e.clientX, e.clientY);
+    if (picked && els.hud3dPickTooltip) {
+      wCanvas.style.cursor = "pointer";
+      const rect = wCanvas.getBoundingClientRect();
+      const lx = Math.min(Math.max(10, e.clientX - rect.left + 14), Math.max(10, rect.width - 260));
+      const ly = Math.max(12, e.clientY - rect.top - 28);
+      els.hud3dPickTooltip.textContent = `[ TARGET · ${picked.label} ]`;
+      els.hud3dPickTooltip.style.left = `${lx}px`;
+      els.hud3dPickTooltip.style.top = `${ly}px`;
+      els.hud3dPickTooltip.classList.remove("hidden");
+    } else {
+      wCanvas.style.cursor = "";
+      els.hud3dPickTooltip?.classList.add("hidden");
+    }
+  });
+  wCanvas?.addEventListener("pointerleave", () => {
+    if (wCanvas) wCanvas.style.cursor = "";
+    els.hud3dPickTooltip?.classList.add("hidden");
+  });
+  wCanvas?.addEventListener("click", e => {
+    if (!webglCtrl) return;
+    if (Math.hypot(e.clientX - webglDownX, e.clientY - webglDownY) > 5) return;
+    const picked = webglCtrl.pickAtClientXY(e.clientX, e.clientY);
+    if (!picked) return;
+    if (picked.kind === "primary") {
+      applyCameraFrameUI(state.cameraFrame === "chase" ? "eci" : "chase");
+      renderActive3DView();
+    } else if (picked.kind === "station" && picked.stationId) {
+      state.stationId = picked.stationId;
+      refreshStationSelectOptions();
+      if (state.orbitResult) {
+        updateEnvironmentAtSimTime(state.orbitResult);
+        recomputePassesAndRender();
+        updateTelemetryUI(state.orbitResult);
+        webglCtrl.flyToStation(getActiveStation(), state.gmstRad, state.orbitResult);
+      }
+      markDirty({ all: true });
+      syncUrlWithState();
+    } else if (picked.kind === "secondary" && picked.satId) {
+      const pool = getSecondaryCatalogPool();
+      const sat = pool.get(picked.satId);
+      if (sat) {
+        setSourceTabUI("tle");
+        els.tleTextarea.value = `${sat.name}\n${sat.line1}\n${sat.line2}`;
+        applyTleFromTextarea(`3D 空间目标直接拾取 (${sat.shortName || sat.name})`);
+        syncUrlWithState();
+      }
+    }
+  });
+
+  // 1-Orbit Profile Chart Hover (with Cross-View Holographic Ghost Marker in 3D & 2D!)
   const pCanvas = els.orbitProfileCanvas;
   pCanvas.addEventListener("pointermove", e => {
     const samples = state.orbitProfile.samples;
@@ -2452,7 +2519,7 @@ function setupControls() {
     const idx = Math.round(frac * (samples.length - 1));
     const item = samples[idx];
     state.hoverProfileSample = { ...item, frac };
-    markDirty({ profile: true });
+    markDirty({ profile: true, view3d: true, map2d: true });
     els.profileTooltip.classList.remove("hidden");
     els.profileTooltip.textContent =
       `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
@@ -2462,12 +2529,240 @@ function setupControls() {
     els.profileTooltip.style.top = "10px";
   });
   pCanvas.addEventListener("pointerleave", () => {
-    if (state.hoverProfileSample) markDirty({ profile: true });
+    if (state.hoverProfileSample) markDirty({ profile: true, view3d: true, map2d: true });
     state.hoverProfileSample = null;
     els.profileTooltip.classList.add("hidden");
   });
 
+  setupCommandPalette();
+
   els.edgeVerifyBtn.addEventListener("click", verifyWithEdgeApi);
+}
+
+function setupCommandPalette() {
+  if (!els.cmdPaletteModal || !els.cmdPaletteInput || !els.cmdPaletteList) return;
+  let activeIdx = 0;
+  let currentActions = [];
+  let satTimer = null;
+
+  const getBaseCommands = () => [
+    {
+      title: state.layoutMode === "hud" ? "切换至「分栏科研工作台」布局" : "切换至「全屏无界空间座舱 HUD」布局",
+      tag: "LAYOUT",
+      keywords: "layout hud split 布局 座舱 分栏 全屏",
+      run: () => applyLayoutModeUI(state.layoutMode === "hud" ? "split" : "hud")
+    },
+    {
+      title: state.theme === "dark" ? "切换至「科研论文白底印刷主题」" : "切换至「深空暗场测控座舱主题」",
+      tag: "THEME",
+      keywords: "theme paper dark light 白底 论文 暗黑 主题",
+      run: () => {
+        applyThemeUI(state.theme === "dark" ? "paper" : "dark");
+        syncUrlWithState();
+      }
+    },
+    {
+      title: state.stationEnabled ? "关闭全部地面测控站（进入纯轨道净空模式）" : "重新开启地面测控站与过境预报",
+      tag: "STATION",
+      keywords: "station off toggle 地面站 测控站 关闭 开启 净空",
+      run: () => setStationEnabledUI(!state.stationEnabled)
+    },
+    {
+      title: "3D 相机切换至：ECEF 地固系（观察静止星悬停与北斗 8 字环）",
+      tag: "CAMERA",
+      keywords: "ecef camera 相机 地固 静止 8字",
+      run: () => {
+        applyCameraFrameUI("ecef");
+        renderActive3DView();
+      }
+    },
+    {
+      title: "3D 相机切换至：星载伴飞第一人称视角 (Chase 3D)",
+      tag: "CAMERA",
+      keywords: "chase follow 星载 伴飞 跟随 视角",
+      run: () => {
+        applyCameraFrameUI("chase");
+        renderActive3DView();
+      }
+    },
+    {
+      title: "3D 相机切换至：ECI 地心惯性系",
+      tag: "CAMERA",
+      keywords: "eci inertial 惯性系 相机",
+      run: () => {
+        applyCameraFrameUI("eci");
+        renderActive3DView();
+      }
+    },
+    {
+      title: "导出无损矢量双联学术图表 (.svg)",
+      tag: "EXPORT",
+      keywords: "svg vector export 导出 矢量 论文 图表",
+      run: () => exportAcademicSvgFile()
+    },
+    {
+      title: "导出 1600×900 四联高清科研快照 (.png)",
+      tag: "EXPORT",
+      keywords: "png snapshot 截图 快照 导出",
+      run: () => exportSnapshotPNG()
+    },
+    {
+      title: "生成 Cloudflare KV 云端工程分享短链",
+      tag: "SHARE",
+      keywords: "share kv cloud 短链 分享 云端",
+      run: () => shareCloudSnapshot()
+    },
+    ...PRESET_ORBITS.map(p => ({
+      title: `加载经典轨道预设：${p.name}`,
+      tag: "PRESET",
+      keywords: `preset ${p.id} ${p.name} ${p.badge}`,
+      run: () => {
+        state.sourceMode = "preset";
+        state.activeTleRaw = "";
+        applyPreset(p);
+        syncUrlWithState();
+      }
+    })),
+    ...LIVE_TLE_SATELLITES.map(s => ({
+      title: `追踪实测在轨航天器：${s.name}`,
+      tag: `#${s.catnr}`,
+      keywords: `tle sat ${s.id} ${s.catnr} ${s.name} ${(s.aliases || []).join(" ")}`,
+      run: () => fetchLiveTleByCatnr(s.catnr)
+    })),
+    ...getAllSelectableStations().map(st => ({
+      title: `切换主测控地面站并飞跃对准：${st.name}`,
+      tag: "TT&C",
+      keywords: `station 测站 ${st.id} ${st.name}`,
+      run: () => {
+        setStationEnabledUI(true, { skipSyncUrl: true });
+        state.stationId = st.id;
+        refreshStationSelectOptions();
+        if (state.orbitResult) {
+          updateEnvironmentAtSimTime(state.orbitResult);
+          recomputePassesAndRender();
+          updateTelemetryUI(state.orbitResult);
+          webglCtrl?.flyToStation(st, state.gmstRad, state.orbitResult);
+        }
+        syncUrlWithState();
+      }
+    }))
+  ];
+
+  const renderCmdList = list => {
+    currentActions = list;
+    if (activeIdx >= currentActions.length) activeIdx = 0;
+    if (!currentActions.length) {
+      els.cmdPaletteList.innerHTML = `<div class="hint" style="padding:10px 12px;">无匹配指令，可输入任意卫星名称检索 CelesTrak 实时库…</div>`;
+      return;
+    }
+    els.cmdPaletteList.innerHTML = currentActions
+      .map(
+        (item, i) => `
+        <button type="button" class="cmd-item ${i === activeIdx ? "active" : ""}" data-cmd-idx="${i}" role="option">
+          <span>${item.title}</span>
+          <small>${item.tag}</small>
+        </button>
+      `
+      )
+      .join("");
+  };
+
+  const openModal = () => {
+    els.cmdPaletteModal.classList.remove("hidden");
+    els.cmdPaletteInput.value = "";
+    activeIdx = 0;
+    renderCmdList(getBaseCommands().slice(0, 12));
+    requestAnimationFrame(() => els.cmdPaletteInput.focus());
+  };
+
+  const closeModal = () => {
+    els.cmdPaletteModal.classList.add("hidden");
+  };
+
+  els.openCmdPaletteBtn?.addEventListener("click", openModal);
+  els.cmdPaletteModal.addEventListener("click", e => {
+    if (e.target === els.cmdPaletteModal) closeModal();
+    const btn = e.target.closest("[data-cmd-idx]");
+    if (btn) {
+      const action = currentActions[Number(btn.dataset.cmdIdx)];
+      closeModal();
+      action?.run();
+    }
+  });
+
+  els.cmdPaletteInput.addEventListener("input", () => {
+    const q = els.cmdPaletteInput.value.trim().toLowerCase();
+    activeIdx = 0;
+    const base = getBaseCommands();
+    if (!q) {
+      renderCmdList(base.slice(0, 12));
+      return;
+    }
+    const localFiltered = base.filter(c => `${c.title} ${c.keywords} ${c.tag}`.toLowerCase().includes(q)).slice(0, 10);
+    renderCmdList(localFiltered);
+
+    if (satTimer) clearTimeout(satTimer);
+    satTimer = setTimeout(async () => {
+      try {
+        const resp = await fetch(`/api/satellites?q=${encodeURIComponent(q)}&limit=6`);
+        const data = await resp.json();
+        if (data.ok && Array.isArray(data.results) && !els.cmdPaletteModal.classList.contains("hidden")) {
+          const remoteItems = data.results.map(sat => ({
+            title: `全球星历锁定：${sat.name}`,
+            tag: `KV #${sat.catnr}`,
+            run: () => {
+              if (sat.line1 && sat.line2) {
+                setSourceTabUI("tle");
+                state.activeCatnr = Number(sat.catnr) || state.activeCatnr;
+                els.tleTextarea.value = `${sat.name}\n${sat.line1}\n${sat.line2}`;
+                applyTleFromTextarea(`快捷指令锁定 (#${sat.catnr})`);
+                syncUrlWithState();
+              } else {
+                fetchLiveTleByCatnr(sat.catnr);
+              }
+            }
+          }));
+          renderCmdList([...localFiltered, ...remoteItems].slice(0, 14));
+        }
+      } catch {
+        // Ignore offline errors
+      }
+    }, 180);
+  });
+
+  els.cmdPaletteInput.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (currentActions.length) {
+        activeIdx = (activeIdx + 1) % currentActions.length;
+        renderCmdList(currentActions);
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (currentActions.length) {
+        activeIdx = (activeIdx - 1 + currentActions.length) % currentActions.length;
+        renderCmdList(currentActions);
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const chosen = currentActions[activeIdx];
+      if (chosen) {
+        closeModal();
+        chosen.run();
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeModal();
+    }
+  });
+
+  document.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (els.cmdPaletteModal.classList.contains("hidden")) openModal();
+      else closeModal();
+    }
+  });
 }
 
 const secondaryOrbitRingCache = new Map();
@@ -2728,7 +3023,7 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
     state.orbitProfile = sampleTLEOrbitProfile(state.activeTleRaw, simMs, 120);
   } else {
     state.groundTrack = sampleGroundTrack(res, 2.2, 150, state.gmstRad);
-    state.orbitProfile = sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120);
+    state.orbitProfile = sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120, state.gmstRad);
   }
 
   if (recomputePasses) {
@@ -3005,9 +3300,16 @@ function updateTelemetryUI(res) {
 
 function renderActive3DView() {
   if (state.renderEngine === "webgl" && webglCtrl) {
+    const primaryLabel =
+      state.sourceMode === "tle" && state.activeTleName
+        ? `${state.activeTleName} (${Math.round(state.orbitResult?.instantaneous?.subSatellite?.altKm || 0)} km)`
+        : `${state.orbitResult?.regime?.split("·")[0]?.trim() || "航天器"} (${Math.round(
+            state.orbitResult?.instantaneous?.subSatellite?.altKm || 0
+          )} km)`;
     return webglCtrl.render({
       theme: state.theme,
       cameraFrame: state.cameraFrame,
+      primaryLabel,
       orbitResult: state.orbitResult,
       gmstRad: state.gmstRad,
       sunInfo: state.sunInfo,
@@ -3021,7 +3323,8 @@ function renderActive3DView() {
       showStationCone: state.stationEnabled && state.showStationCone,
       showAngleGizmos: state.showAngleGizmos,
       constellationData: state.constellationData,
-      secondarySatellites: state.secondarySatellites
+      secondarySatellites: state.secondarySatellites,
+      ghostEciKm: state.hoverProfileSample?.rEciKm || null
     });
   }
   drawFallbackCanvas3D();
@@ -3205,7 +3508,8 @@ function drawGroundTrackMap() {
     baselineGroundTrack: state.baselineOrbit?.groundTrack || [],
     constellationData: state.constellationData,
     secondarySatellites: state.secondarySatellites,
-    hoverTrackPoint: state.hoverTrackPoint
+    hoverTrackPoint: state.hoverTrackPoint,
+    ghostSubPoint: state.hoverProfileSample
   });
 }
 

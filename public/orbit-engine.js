@@ -944,7 +944,7 @@ export function estimateAtmosphericDrag({
 /**
  * Sample 1 full orbital period uniformly in time for telemetry profile plotting & exact eclipse integration
  */
-export function sampleOrbitProfile(orbitResult, rSunEciKm = null, steps = 120) {
+export function sampleOrbitProfile(orbitResult, rSunEciKm = null, steps = 120, startGmstRad = 0) {
   const {
     semiMajorAxisKm: aKm,
     eccentricity: e,
@@ -974,15 +974,17 @@ export function sampleOrbitProfile(orbitResult, rSunEciKm = null, steps = 120) {
       nuRad
     });
     const speedKmS = Math.hypot(vEci[0], vEci[1], vEci[2]);
-    const sub = eciToSubsatellitePoint(rEci, 0);
+    const sub = eciToSubsatellitePoint(rEci, startGmstRad + EARTH.OMEGA_E * tSec);
     const shadow = rSunEciKm ? evaluateSolarEclipse(rEci, rSunEciKm) : { state: "sunlight", inShadow: false };
     if (i < steps && shadow.inShadow) eclipseSteps++;
 
     samples.push({
       tSec,
+      rEciKm: rEci,
       altKm: sub.altKm,
       speedKmS,
       latDeg: sub.latDeg,
+      lonDeg: sub.lonDeg,
       inShadow: shadow.inShadow,
       shadowState: shadow.state
     });

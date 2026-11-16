@@ -456,7 +456,7 @@ function handleOgCardEndpoint(url) {
   </g>
   <!-- Telemetry Copy -->
   <rect x="64" y="62" width="218" height="36" rx="18" fill="rgba(56,189,248,0.15)" stroke="#38bdf8"/>
-  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v4.0</text>
+  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v5.0</text>
   <text x="64" y="158" fill="#f8fafc" font-family="sans-serif" font-size="42" font-weight="bold">${escapeXml(title)}</text>
   <text x="64" y="204" fill="#94a3b8" font-family="sans-serif" font-size="22">WebGL 日夜地球 · 全链路 SGP4 · 脉冲/电推异面机动 · Cloudflare KV</text>
   <!-- KPI Cards -->
@@ -725,7 +725,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
     return Response.json(
       {
         ok: true,
-        version: "4.0.0",
+        version: "5.0.0",
         service: "earth-orbit-lab",
         platform,
         kvBound: Boolean(env?.ORBIT_KV),
@@ -742,8 +742,8 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       {
         openapi: "3.1.0",
         info: {
-          title: "Earth Orbit Lab v4.0 Edge Astrodynamics & KV API",
-          version: "4.0.0",
+          title: "Earth Orbit Lab v5.0 Edge Astrodynamics & KV API",
+          version: "5.0.0",
           description:
             "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, atmospheric drag, KV-backed CelesTrak global satellite search, engineering short-link snapshots, and dynamic SVG OG cards."
         },

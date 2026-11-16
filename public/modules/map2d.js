@@ -145,7 +145,8 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     baselineGroundTrack = [],
     constellationData,
     secondarySatellites = [],
-    hoverTrackPoint = null
+    hoverTrackPoint = null,
+    ghostSubPoint = null
   }) {
     const { ctx, W, H, dpr } = prepareHiDPICanvas(canvas);
     const pal = getThemePalette(theme);
@@ -347,6 +348,20 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       ctx.beginPath();
       ctx.arc(hx, hy, 3, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Cross-View Holographic Ghost Reticle (when hovering 1-Orbit Profile Chart)
+    if (ghostSubPoint && Number.isFinite(ghostSubPoint.lonDeg) && Number.isFinite(ghostSubPoint.latDeg)) {
+      const [gx, gy] = lonLatToXY(ghostSubPoint.lonDeg, ghostSubPoint.latDeg, W, H);
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.6;
+      ctx.translate(gx, gy);
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeRect(-6, -6, 12, 12);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.fillRect(-3, -3, 6, 6);
+      ctx.restore();
     }
 
     // Instantaneous sub-satellite footprints

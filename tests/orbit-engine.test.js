@@ -41,6 +41,7 @@ import {
   refreshSatelliteCatalogKV
 } from "../shared/api-router.js";
 import { generateAcademicVectorSVG } from "../public/modules/exporters.js";
+import { iconSvg, statusLed } from "../public/modules/icons.js";
 
 test("Kepler solver accurately inverts M = E - e sin(E) across circular and high-e orbits", () => {
   for (const e of [0, 0.001, 0.25, 0.74, 0.92]) {
@@ -328,13 +329,13 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   assert.ok(refreshed.count >= 10);
   assert.ok(kvMap.has("catalog:v2"));
 
-  // Health reports kvBound: true & version 4.0.0
+  // Health reports kvBound: true & version 5.0.0
   const healthRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/health"), {
     env: mockEnv
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "4.0.0");
+  assert.equal(healthJson.version, "5.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -555,4 +556,57 @@ test("V4-P2: Publication vector SVG export, GNSS/Amateur bilingual search & /api
     if (i < 15) assert.equal(r.status, 201);
   }
   assert.equal(lastStatus, 429);
+});
+
+test("V5: Zero-emoji aerospace labels/icons, cross-view 3D/2D holographic ghost samples & v5.0 vector SVG", () => {
+  const sunVec = [149597870.7, 0, 0];
+  const sunlit = evaluateSolarEclipse([7000, 0, 0], sunVec);
+  const umbra = evaluateSolarEclipse([-7000, 0, 0], sunVec);
+  assert.equal(sunlit.label, "阳照区");
+  assert.equal(umbra.label, "本影食区");
+  assert.doesNotMatch(sunlit.label + umbra.label, /[\uD800-\uDBFF][\uDC00-\uDFFF]/);
+
+  const svgIcon = iconSvg("orbit", 16);
+  const ledHtml = statusLed("ok");
+  assert.ok(svgIcon.includes('stroke-width="1.65"'));
+  assert.ok(ledHtml.includes('class="led led-ok"'));
+
+  // Keplerian 1-orbit profile includes 3D ECI vector & sub-satellite lat/lon for cross-view holographic ghost
+  const sso = calculateOrbit(PRESET_ORBITS.find(p => p.id === "sso"));
+  const kepProfile = sampleOrbitProfile(sso, sunVec, 48, 0.52);
+  assert.equal(kepProfile.samples.length, 49);
+  for (const s of kepProfile.samples) {
+    assert.ok(Array.isArray(s.rEciKm) && s.rEciKm.length === 3);
+    assert.ok(s.rEciKm.every(Number.isFinite));
+    assert.ok(Number.isFinite(s.latDeg) && s.latDeg >= -90 && s.latDeg <= 90);
+    assert.ok(Number.isFinite(s.lonDeg) && s.lonDeg >= -180 && s.lonDeg <= 180);
+  }
+
+  // SGP4 TLE 1-orbit profile also includes rEciKm & lonDeg/latDeg
+  const issSat = LIVE_TLE_SATELLITES.find(s => s.id === "iss");
+  const tleProfile = sampleTLEOrbitProfile(
+    `${issSat.name}\n${issSat.line1}\n${issSat.line2}`,
+    Date.UTC(2026, 10, 16, 12, 0, 0),
+    36
+  );
+  assert.equal(tleProfile.samples.length, 37);
+  for (const s of tleProfile.samples) {
+    assert.ok(Array.isArray(s.rEciKm) && s.rEciKm.length === 3);
+    assert.ok(s.rEciKm.every(Number.isFinite));
+    assert.ok(Number.isFinite(s.latDeg) && Number.isFinite(s.lonDeg));
+  }
+
+  const v5Svg = generateAcademicVectorSVG({
+    state: {
+      theme: "dark",
+      stationEnabled: true,
+      minElevationDeg: 10,
+      orbitResult: sso,
+      orbitProfile: kepProfile,
+      passes: [],
+      selectedPassIndex: 0
+    },
+    station: GROUND_STATIONS[0]
+  });
+  assert.ok(v5Svg.includes("Earth Orbit Lab v5.0"));
 });

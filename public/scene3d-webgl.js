@@ -943,6 +943,49 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   });
   scene.add(networkGroup);
 
+  // V5-P2: Cross-View Holographic Ghost Marker (illuminated when hovering 1-Orbit Profile Chart)
+  const ghostGroup = new THREE.Group();
+  ghostGroup.visible = false;
+  const ghostCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.026, 14, 14),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 })
+  );
+  const ghostHalo = new THREE.Mesh(
+    new THREE.RingGeometry(0.04, 0.056, 24),
+    new THREE.MeshBasicMaterial({ color: 0x7dd3fc, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+  );
+  ghostGroup.add(ghostCore, ghostHalo);
+  scene.add(ghostGroup);
+
+  // V5-P2: 3D Raycaster & Smooth 650ms Cubic-Out Camera Fly-To State
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let lastRenderedPrimaryLabel = "主航天器";
+  let lastRenderedStation = null;
+  let lastRenderedExtraStations = [];
+  let lastRenderedSecondaries = [];
+
+  const flyAnim = {
+    active: false,
+    startMs: 0,
+    durationMs: 650,
+    fromPos: new THREE.Vector3(),
+    toPos: new THREE.Vector3(),
+    fromTarget: new THREE.Vector3(),
+    toTarget: new THREE.Vector3()
+  };
+
+  function startCameraFlyTo(targetPosVec, targetLookVec = new THREE.Vector3(0, 0, 0), durationMs = 650) {
+    flyAnim.active = true;
+    flyAnim.startMs = performance.now();
+    flyAnim.durationMs = durationMs;
+    flyAnim.fromPos.copy(camera.position);
+    flyAnim.toPos.copy(targetPosVec);
+    flyAnim.fromTarget.copy(controls.target);
+    flyAnim.toTarget.copy(targetLookVec);
+    if (typeof onInvalidate === "function") onInvalidate();
+  }
+
   // Walker Constellation Points (pre-allocated zero-GC GPU attribute) & Plane Rings
   const MAX_WALKER_SATS = 256;
   const walkerBuffer = new Float32Array(MAX_WALKER_SATS * 3);
@@ -998,7 +1041,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     }
   }
 
-  function resetCamera(orbitResult, showTransfer = true) {
+  function resetCamera(orbitResult, showTransfer = true, { immediate = false } = {}) {
     if (!orbitResult) return;
     const maxR = Math.max(
       orbitResult.elements.apogeeRadiusKm,
@@ -1007,9 +1050,81 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     );
     const extent = maxR / R_EQ;
     const dist = Math.max(2.35, Math.min(145, extent * 2.45));
-    camera.position.set(dist * 0.68, dist * 0.44, dist * 0.68);
-    controls.target.set(0, 0, 0);
-    controls.update();
+    const goalPos = new THREE.Vector3(dist * 0.68, dist * 0.44, dist * 0.68);
+    const goalTarget = new THREE.Vector3(0, 0, 0);
+    if (immediate || lastTargetExtent === 0) {
+      flyAnim.active = false;
+      camera.position.copy(goalPos);
+      controls.target.copy(goalTarget);
+      controls.update();
+    } else {
+      startCameraFlyTo(goalPos, goalTarget, 650);
+    }
+  }
+
+  function flyToStation(station, gmstRad, orbitResult) {
+    if (!station) return;
+    const stEcef = geodeticToECEF(station.latDeg, station.lonDeg, (station.altKm || 0) + 12);
+    const cosG = Math.cos(gmstRad);
+    const sinG = Math.sin(gmstRad);
+    const stEci = [cosG * stEcef[0] - sinG * stEcef[1], sinG * stEcef[0] + cosG * stEcef[1], stEcef[2]];
+    const dir = eciKmToVec3(stEci).normalize();
+    const curDist = Math.max(2.2, Math.min(18, camera.position.length()));
+    const goalPos = dir.multiplyScalar(curDist);
+    // Elevate slightly toward North if near equator so view isn't edge-on
+    goalPos.y = Math.max(-curDist * 0.85, Math.min(curDist * 0.85, goalPos.y + curDist * 0.14));
+    goalPos.normalize().multiplyScalar(curDist);
+    startCameraFlyTo(goalPos, new THREE.Vector3(0, 0, 0), 650);
+  }
+
+  function pickAtClientXY(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    const candidates = [];
+    busMesh.userData = { kind: "primary", label: lastRenderedPrimaryLabel };
+    candidates.push(busMesh);
+
+    if (stationBeacon.visible && lastRenderedStation) {
+      stationBeacon.userData = {
+        kind: "station",
+        stationId: lastRenderedStation.id,
+        label: `测控站 · ${lastRenderedStation.name}`
+      };
+      candidates.push(stationBeacon);
+    }
+
+    for (let k = 0; k < MAX_NET_STATIONS; k++) {
+      const slot = netStationPool[k];
+      const item = lastRenderedExtraStations[k];
+      if (slot.beacon.visible && item?.station) {
+        slot.beacon.userData = {
+          kind: "station",
+          stationId: item.station.id,
+          label: `联合网测站 · ${item.station.name}`
+        };
+        candidates.push(slot.beacon);
+      }
+    }
+
+    for (const sec of lastRenderedSecondaries) {
+      const node = secondaryNodeMap.get(sec.id);
+      if (node?.beacon) {
+        node.beacon.userData = {
+          kind: "secondary",
+          satId: sec.id,
+          label: `副星 · ${sec.shortName} (${Math.round(sec.altKm)} km)`
+        };
+        candidates.push(node.beacon);
+      }
+    }
+
+    const hits = raycaster.intersectObjects(candidates, false);
+    if (!hits.length) return null;
+    return hits[0].object.userData || null;
   }
 
   function rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData, gmst0 = 0) {
@@ -1340,6 +1455,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     const {
       theme = "dark",
       cameraFrame = "eci",
+      primaryLabel = "主航天器",
       orbitResult,
       gmstRad,
       sunInfo,
@@ -1353,10 +1469,14 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       showStationCone = true,
       showAngleGizmos = false,
       constellationData,
-      secondarySatellites = []
+      secondarySatellites = [],
+      ghostEciKm = null
     } = frameArgs || {};
     if (!orbitResult) return false;
     resizeIfNeeded();
+    lastRenderedPrimaryLabel = primaryLabel;
+    lastRenderedStation = station;
+    lastRenderedSecondaries = secondarySatellites;
 
     if (theme !== lastTheme) {
       lastTheme = theme;
@@ -1622,6 +1742,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
     // Extra Multi-Station TT&C Network Beacons & Simultaneous 3D Tracking Links
     const extraList = station ? networkStationItems.filter(it => it.station.id !== station.id) : [];
+    lastRenderedExtraStations = extraList;
     const beaconScale = Math.max(0.55, Math.min(3.6, camera.position.distanceTo(new THREE.Vector3(0, 0, 0)) * 0.2));
     for (let k = 0; k < MAX_NET_STATIONS; k++) {
       const slot = netStationPool[k];
@@ -1666,14 +1787,38 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       constellationGroup.visible = false;
     }
 
+    // Cross-View Holographic Ghost Marker (when hovering 1-Orbit Profile Chart)
+    if (Array.isArray(ghostEciKm) && ghostEciKm.length === 3) {
+      const gVec = eciKmToVec3(ghostEciKm);
+      ghostGroup.position.copy(gVec);
+      ghostGroup.scale.setScalar(Math.max(0.55, Math.min(6.0, camera.position.distanceTo(gVec) * 0.22)));
+      ghostHalo.lookAt(camera.position);
+      ghostGroup.visible = true;
+    } else {
+      ghostGroup.visible = false;
+    }
+
+    // Smooth 650ms Cubic-Ease-Out Camera Fly-To Progression
+    let flyMoving = false;
+    if (flyAnim.active) {
+      const u = Math.min(1, (performance.now() - flyAnim.startMs) / flyAnim.durationMs);
+      const ease = 1 - Math.pow(1 - u, 3);
+      camera.position.lerpVectors(flyAnim.fromPos, flyAnim.toPos, ease);
+      controls.target.lerpVectors(flyAnim.fromTarget, flyAnim.toTarget, ease);
+      if (u >= 1) flyAnim.active = false;
+      else flyMoving = true;
+    }
+
     const cameraMoved = controls.update();
     renderer.render(scene, camera);
-    return cameraMoved;
+    return Boolean(cameraMoved || flyMoving);
   }
 
   return {
     render,
     resetCamera,
+    flyToStation,
+    pickAtClientXY,
     controls
   };
 }
