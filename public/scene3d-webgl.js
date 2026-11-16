@@ -36,16 +36,16 @@ function buildEarthTextures() {
   const ctx = dayCanvas.getContext("2d");
 
   const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
-  oceanGrad.addColorStop(0.0, "#0b2447");
-  oceanGrad.addColorStop(0.22, "#0a2e63");
-  oceanGrad.addColorStop(0.5, "#0d3b7a");
-  oceanGrad.addColorStop(0.78, "#0a2e63");
-  oceanGrad.addColorStop(1.0, "#0b2447");
+  oceanGrad.addColorStop(0.0, "#071833");
+  oceanGrad.addColorStop(0.22, "#062147");
+  oceanGrad.addColorStop(0.5, "#082c5e");
+  oceanGrad.addColorStop(0.78, "#062147");
+  oceanGrad.addColorStop(1.0, "#071833");
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, W, H);
 
   // Subtle bathymetric graticule
-  ctx.strokeStyle = "rgba(125, 211, 252, 0.08)";
+  ctx.strokeStyle = "rgba(125, 211, 252, 0.05)";
   ctx.lineWidth = 1;
   for (let lon = -150; lon <= 180; lon += 30) {
     const x = ((lon + 180) / 360) * W;
@@ -62,25 +62,42 @@ function buildEarthTextures() {
     ctx.stroke();
   }
 
-  // Continental biome gradient (ice caps -> boreal -> temperate -> desert -> tropical rainforest)
+  // Continental shelf shallow-water turquoise glow before land fill
+  ctx.save();
+  ctx.shadowColor = "rgba(14, 165, 233, 0.62)";
+  ctx.shadowBlur = 22;
+  ctx.fillStyle = "rgba(14, 116, 144, 0.35)";
+  for (const ring of WORLD_LAND_RINGS) {
+    ctx.beginPath();
+    for (let i = 0; i < ring.length; i++) {
+      const [lon, lat] = ring[i];
+      const x = ((lon + 180) / 360) * W;
+      const y = ((90 - lat) / 180) * H;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Continental biome base gradient (modulated on GPU by 5-octave 3D FBM relief & desert/alpine biomes)
   const landGrad = ctx.createLinearGradient(0, 0, 0, H);
   landGrad.addColorStop(0.0, "#e2e8f0");
   landGrad.addColorStop(0.11, "#94a3b8");
-  landGrad.addColorStop(0.22, "#2f6b4f");
-  landGrad.addColorStop(0.34, "#7a6f49");
-  landGrad.addColorStop(0.47, "#216e47");
-  landGrad.addColorStop(0.53, "#1e6b43");
-  landGrad.addColorStop(0.66, "#7b6c46");
-  landGrad.addColorStop(0.78, "#33694e");
+  landGrad.addColorStop(0.22, "#24543d");
+  landGrad.addColorStop(0.34, "#6e6240");
+  landGrad.addColorStop(0.47, "#1a5638");
+  landGrad.addColorStop(0.53, "#185235");
+  landGrad.addColorStop(0.66, "#6f603e");
+  landGrad.addColorStop(0.78, "#295742");
   landGrad.addColorStop(0.88, "#cbd5e1");
   landGrad.addColorStop(1.0, "#f1f5f9");
 
   ctx.save();
-  ctx.shadowColor = "rgba(56, 189, 248, 0.48)";
-  ctx.shadowBlur = 9;
   ctx.fillStyle = landGrad;
-  ctx.strokeStyle = "rgba(110, 231, 183, 0.55)";
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = "rgba(125, 211, 252, 0.36)";
+  ctx.lineWidth = 1.0;
 
   for (const ring of WORLD_LAND_RINGS) {
     ctx.beginPath();
@@ -213,6 +230,83 @@ function makeTagSprite(text, accentHex = "#38bdf8") {
   return { sprite, tex };
 }
 
+function makeSolarCoronaSprite() {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext("2d");
+  const half = S / 2;
+
+  const g = ctx.createRadialGradient(half, half, 2, half, half, half);
+  g.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+  g.addColorStop(0.08, "rgba(255, 244, 214, 0.92)");
+  g.addColorStop(0.24, "rgba(251, 191, 36, 0.36)");
+  g.addColorStop(0.55, "rgba(56, 189, 248, 0.08)");
+  g.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+
+  // 6-ray diffraction starburst spikes
+  ctx.save();
+  ctx.translate(half, half);
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate(Math.PI / 3);
+    const rg = ctx.createLinearGradient(-half, 0, half, 0);
+    rg.addColorStop(0, "rgba(255,255,255,0)");
+    rg.addColorStop(0.5, "rgba(255,248,220,0.55)");
+    rg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(-half, -1.4, S, 2.8);
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(22, 22, 1);
+  return sp;
+}
+
+function buildSolarArrayTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#0c2461";
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Photovoltaic monocrystalline cell matrix + silver busbars
+  ctx.strokeStyle = "rgba(147, 197, 253, 0.42)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= 256; x += 16) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 64);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 64; y += 16) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  // Gold Kapton structural panel seams
+  ctx.fillStyle = "#f59e0b";
+  ctx.fillRect(83, 0, 3, 64);
+  ctx.fillRect(170, 0, 3, 64);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
 export function createOrbitWebGLController(canvas, { onInvalidate = null } = {}) {
   let renderer;
   try {
@@ -275,7 +369,42 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   scene.add(sunLight);
   scene.add(new THREE.AmbientLight(0x334155, 0.55));
 
-  // Earth WGS-84 Ellipsoid + Custom Day/Night Terminator & City Lights Shader
+  // Distant Solar Corona & Starburst Sprite along real uSunDir
+  const sunCoronaSprite = makeSolarCoronaSprite();
+  scene.add(sunCoronaSprite);
+
+  // Shared GLSL 3D Spherical Hash & FBM Helper (zero seam, zero polar pinch!)
+  const GLSL_NOISE_3D = `
+    float hash31(vec3 p) {
+      p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+      p *= 17.0;
+      return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
+    float noise3(vec3 x) {
+      vec3 i = floor(x);
+      vec3 f = fract(x);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+            mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+        mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+            mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+        f.z
+      );
+    }
+    float fbm3(vec3 p) {
+      float v = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < 5; i++) {
+        v += a * noise3(p);
+        p = p * 2.03 + vec3(13.1, 7.7, 5.3);
+        a *= 0.5;
+      }
+      return v;
+    }
+  `;
+
+  // Earth WGS-84 Ellipsoid + Multi-Biome Relief, Bump-Terminator, Bathymetry & Sunset Scattering Shader
   const { dayTex, nightTex } = buildEarthTextures();
   const sunDirUniform = { value: new THREE.Vector3(1, 0.2, 0.4).normalize() };
 
@@ -306,39 +435,76 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       varying vec3 vWorldPos;
 
       const float PI = 3.141592653589793;
+      ${GLSL_NOISE_3D}
 
       void main() {
         vec3 p = normalize(vObjPos);
-        // ECEF mapping matching eciKmToVec3(x, z, -y)
         float lon = atan(-p.z, p.x);
         float lat = asin(clamp(p.y, -1.0, 1.0));
+        float absLat = abs(lat) / (0.5 * PI);
         vec2 uv = vec2((lon + PI) / (2.0 * PI), (0.5 * PI - lat) / PI);
 
-        vec3 dayColor = texture2D(uDayMap, uv).rgb;
+        vec3 baseColor = texture2D(uDayMap, uv).rgb;
         vec3 nightSample = texture2D(uNightMaskMap, uv).rgb;
         float landMask = nightSample.b;
         float oceanMask = 1.0 - landMask;
-        vec3 cityLights = vec3(1.0, 0.78, 0.34) * (nightSample.r * 1.35);
+        vec3 cityLights = vec3(1.0, 0.76, 0.32) * (nightSample.r * 1.42);
 
+        // 3D Spherical Procedural Continental Relief & Bathymetry
+        float elev = fbm3(p * 6.5);
+        float ridge = pow(1.0 - abs(noise3(p * 17.5) * 2.0 - 1.0), 2.3);
+        float aridity = fbm3(p * 3.4 + vec3(4.2, 1.9, 8.1));
+
+        // Subtropical desert belt (Sahara / Arabia / Gobi / Outback) + Alpine rock + Snow peaks
+        float desertBelt = exp(-pow((absLat - 0.29) * 5.2, 2.0)) * smoothstep(0.42, 0.68, aridity);
+        vec3 desertCol = vec3(0.74, 0.61, 0.42);
+        vec3 forestCol = vec3(0.11, 0.35, 0.23);
+        vec3 highlandCol = vec3(0.45, 0.43, 0.39);
+        vec3 snowCol = vec3(0.91, 0.95, 0.98);
+
+        vec3 landBiome = mix(baseColor, forestCol, 0.35 * (1.0 - desertBelt));
+        landBiome = mix(landBiome, desertCol, desertBelt * 0.78);
+        landBiome = mix(landBiome, highlandCol, smoothstep(0.54, 0.78, elev) * 0.72);
+        landBiome = mix(landBiome, snowCol, smoothstep(0.74, 0.92, ridge * elev * 1.45) * 0.65);
+        landBiome = mix(landBiome, snowCol, smoothstep(0.76, 0.90, absLat));
+
+        // Subtle mid-ocean ridge bathymetry variation
+        vec3 oceanCol = baseColor * (0.82 + 0.34 * smoothstep(0.3, 0.75, elev));
+        vec3 dayAlbedo = mix(oceanCol, landBiome, landMask);
+
+        // Micro-relief normal perturbation on continents for crisp low-Sun terminator shadows
         vec3 N = normalize(vWorldNormal);
+        if (landMask > 0.3) {
+          float eps = 0.012;
+          float hx = fbm3((p + vec3(eps, 0.0, 0.0)) * 9.0) - elev;
+          float hy = fbm3((p + vec3(0.0, eps, 0.0)) * 9.0) - elev;
+          N = normalize(N + vec3(hx, hy, 0.0) * 1.35 * landMask);
+        }
+
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndotl = dot(N, L);
 
-        float dayFactor = smoothstep(-0.12, 0.18, ndotl);
-        float twilight = exp(-pow((ndotl + 0.02) * 8.5, 2.0));
+        float dayFactor = smoothstep(-0.11, 0.17, ndotl);
+        float twilight = exp(-pow((ndotl + 0.015) * 8.2, 2.0));
 
-        // Diffuse + Ocean solar specular sun-glint
+        // Broad + tight dual-lobe ocean solar glint
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 46.0) * oceanMask * smoothstep(0.0, 0.25, ndotl);
+        float specTight = pow(max(dot(N, H), 0.0), 64.0);
+        float specBroad = pow(max(dot(N, H), 0.0), 14.0) * 0.22;
+        float spec = (specTight + specBroad) * oceanMask * smoothstep(-0.02, 0.24, ndotl);
 
-        vec3 litDay = dayColor * (0.20 + 0.92 * max(ndotl, 0.0)) + vec3(0.55, 0.78, 1.0) * spec * 0.55;
-        vec3 darkNight = dayColor * 0.065 + cityLights * (1.0 - smoothstep(-0.16, 0.08, ndotl));
-        vec3 twilightGlow = vec3(0.95, 0.42, 0.18) * twilight * 0.22;
+        vec3 litDay = dayAlbedo * (0.17 + 0.95 * max(ndotl, 0.0)) + vec3(0.65, 0.85, 1.0) * spec * 0.62;
+        vec3 darkNight = dayAlbedo * 0.042 + cityLights * (1.0 - smoothstep(-0.15, 0.07, ndotl));
 
-        // Subtle atmospheric rim scattering on surface
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-        vec3 rimColor = mix(vec3(0.08, 0.18, 0.45), vec3(0.28, 0.68, 1.0), dayFactor) * fresnel * 0.52;
+        // Mie forward-scattering golden sunset glow along terminator & backlit limb
+        float mieForward = pow(max(dot(V, -L), 0.0), 3.2);
+        vec3 twilightGlow = mix(vec3(0.92, 0.38, 0.14), vec3(1.0, 0.62, 0.24), mieForward) * twilight * (0.24 + 0.28 * mieForward);
+
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.3);
+        vec3 rimSapphire = mix(vec3(0.06, 0.16, 0.42), vec3(0.28, 0.68, 1.0), dayFactor);
+        vec3 rimSunset = vec3(1.0, 0.52, 0.18) * mieForward * smoothstep(-0.35, 0.35, ndotl);
+        vec3 rimColor = (rimSapphire + rimSunset * 0.85) * fresnel * 0.56;
 
         vec3 finalCol = mix(darkNight, litDay, dayFactor) + twilightGlow + rimColor;
         gl_FragColor = vec4(finalCol, 1.0);
@@ -350,7 +516,64 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   earthMesh.scale.set(1, 1 - EARTH.FLATTENING, 1);
   scene.add(earthMesh);
 
-  // Outer Rayleigh Atmosphere Fresnel Halo
+  // Dynamic Floating 3D Atmospheric Cloud Layer (NASA Eyes style drifting cyclone/ITCZ bands)
+  const cloudMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: sunDirUniform
+    },
+    vertexShader: `
+      varying vec3 vObjPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vObjPos = position;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vObjPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      const float PI = 3.141592653589793;
+      ${GLSL_NOISE_3D}
+
+      void main() {
+        vec3 p = normalize(vObjPos);
+        float absLat = abs(asin(clamp(p.y, -1.0, 1.0))) / (0.5 * PI);
+
+        // Domain-warped swirling cloud formations + Earth ITCZ & mid-latitude storm belts
+        vec3 q = p * 3.8 + vec3(fbm3(p * 6.2) * 0.55);
+        float n = fbm3(q * 1.65);
+        float detail = fbm3(q * 4.4);
+        float beltBoost = 0.08 * exp(-pow(absLat * 6.0, 2.0)) + 0.09 * exp(-pow((absLat - 0.54) * 5.0, 2.0));
+        float cloud = smoothstep(0.50 - beltBoost, 0.78, n * 0.72 + detail * 0.36);
+
+        if (cloud < 0.01) discard;
+
+        vec3 N = normalize(vWorldNormal);
+        vec3 L = normalize(uSunDir);
+        float ndotl = dot(N, L);
+        float dayLit = smoothstep(-0.14, 0.22, ndotl);
+        float sunsetBand = exp(-pow((ndotl + 0.02) * 7.5, 2.0));
+
+        vec3 cloudCol = mix(vec3(0.05, 0.08, 0.15), vec3(0.97, 0.99, 1.0), dayLit);
+        cloudCol += vec3(1.0, 0.48, 0.22) * sunsetBand * 0.55;
+        float alpha = cloud * mix(0.08, 0.46, dayLit);
+        gl_FragColor = vec4(cloudCol, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false
+  });
+  const cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0115, 72, 48), cloudMat);
+  cloudMesh.scale.set(1, 1 - EARTH.FLATTENING, 1);
+  scene.add(cloudMesh);
+
+  // Outer Rayleigh + Mie Sunset Atmosphere Fresnel Halo
   const atmosphereMat = new THREE.ShaderMaterial({
     uniforms: { uSunDir: sunDirUniform },
     vertexShader: `
@@ -369,11 +592,15 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       varying vec3 vWorldPos;
       void main() {
         vec3 N = normalize(vNormal);
+        vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float rim = pow(0.66 - dot(-N, V), 3.2);
-        float sunSide = smoothstep(-0.35, 0.55, dot(N, normalize(uSunDir)));
-        vec3 glowCol = mix(vec3(0.12, 0.28, 0.72), vec3(0.32, 0.76, 1.0), sunSide);
-        gl_FragColor = vec4(glowCol, clamp(rim * (0.28 + 0.62 * sunSide), 0.0, 0.82));
+        float rim = pow(0.68 - dot(-N, V), 3.1);
+        float ndotl = dot(N, L);
+        float sunSide = smoothstep(-0.35, 0.55, ndotl);
+        float mie = pow(max(dot(V, -L), 0.0), 4.0) * exp(-pow(ndotl * 3.2, 2.0));
+        vec3 rayleighCol = mix(vec3(0.09, 0.24, 0.68), vec3(0.30, 0.74, 1.0), sunSide);
+        vec3 glowCol = rayleighCol + vec3(1.0, 0.52, 0.18) * mie * 0.95;
+        gl_FragColor = vec4(glowCol, clamp(rim * (0.26 + 0.64 * sunSide + 0.35 * mie), 0.0, 0.86));
       }
     `,
     side: THREE.BackSide,
@@ -381,7 +608,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     transparent: true,
     depthWrite: false
   });
-  const atmosphereMesh = new THREE.Mesh(new THREE.SphereGeometry(1.055, 64, 48), atmosphereMat);
+  const atmosphereMesh = new THREE.Mesh(new THREE.SphereGeometry(1.058, 64, 48), atmosphereMat);
   atmosphereMesh.scale.set(1, 1 - EARTH.FLATTENING, 1);
   scene.add(atmosphereMesh);
 
@@ -451,22 +678,69 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   const apogeeSprite = makeLabelSprite("A", "#fb7185");
   scene.add(perigeeSprite, apogeeSprite);
 
-  // Spacecraft 3D Model (Gold Bus + Twin Solar Arrays + Glow)
+  // High-Detail Spacecraft 3D Assembly (Octagonal Gold MLI Bus + High-Gain Dish + Segmented Photovoltaic Wings + Hall Plume)
   const satGroup = new THREE.Group();
-  const busMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.045, 0.045, 0.045),
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.75, roughness: 0.25, emissive: 0x78350f, emissiveIntensity: 0.5 })
-  );
-  const wingGeom = new THREE.BoxGeometry(0.15, 0.005, 0.036);
-  const wingMat = new THREE.MeshStandardMaterial({
-    color: 0x2563eb,
-    metalness: 0.6,
-    roughness: 0.2,
-    emissive: 0x1d4ed8,
-    emissiveIntensity: 0.45
+  const mliMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.82,
+    roughness: 0.24,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.42
   });
-  const wingsMesh = new THREE.Mesh(wingGeom, wingMat);
-  satGroup.add(busMesh, wingsMesh);
+  const alloyMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.7,
+    roughness: 0.3,
+    emissive: 0x1e293b,
+    emissiveIntensity: 0.25
+  });
+
+  // Main octagonal spacecraft bus aligned along +Y (velocity axis)
+  const busMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.023, 0.058, 8), mliMat);
+  // Forward docking collar (+Y)
+  const dockRingMesh = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.003, 8, 18), alloyMat);
+  dockRingMesh.rotation.x = Math.PI / 2;
+  dockRingMesh.position.set(0, 0.032, 0);
+
+  // Nadir-pointing (+Z) parabolic High-Gain Antenna Dish
+  const dishGeom = new THREE.SphereGeometry(0.018, 16, 10, 0, Math.PI * 2, 0, 0.95);
+  const dishMesh = new THREE.Mesh(dishGeom, alloyMat);
+  dishMesh.rotation.x = -Math.PI / 2;
+  dishMesh.position.set(0, 0.004, 0.033);
+  const feedStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 0.018, 6), alloyMat);
+  feedStrut.rotation.x = Math.PI / 2;
+  feedStrut.position.set(0, 0.004, 0.024);
+
+  // Aft Hall/Ion thruster glow cone (-Y)
+  const plumeMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const plumeMesh = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.042, 12, 1, true), plumeMat);
+  plumeMesh.position.set(0, -0.048, 0);
+
+  // Twin Segmented Solar Array Wings Group (articulates around spanwise X axis to track the Sun!)
+  const wingsMesh = new THREE.Group();
+  const solarTex = buildSolarArrayTexture();
+  const wingPanelMat = new THREE.MeshStandardMaterial({
+    map: solarTex,
+    metalness: 0.55,
+    roughness: 0.22,
+    emissive: 0x0f2c67,
+    emissiveIntensity: 0.48
+  });
+  const yokeBar = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.205, 6), alloyMat);
+  yokeBar.rotation.z = Math.PI / 2;
+  const leftWing = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.003, 0.032), wingPanelMat);
+  leftWing.position.set(-0.068, 0, 0);
+  const rightWing = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.003, 0.032), wingPanelMat);
+  rightWing.position.set(0.068, 0, 0);
+  wingsMesh.add(yokeBar, leftWing, rightWing);
+
+  satGroup.add(busMesh, dockRingMesh, dishMesh, feedStrut, plumeMesh, wingsMesh);
   scene.add(satGroup);
 
   // Velocity Vector Line & Nadir Line & Station Comms Link
@@ -1088,31 +1362,35 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       lastTheme = theme;
       const isPaper = theme === "paper";
       starPoints.visible = !isPaper;
-      orbitLine.material.color.setHex(isPaper ? 0x6d28d9 : 0xc084fc);
+      sunCoronaSprite.visible = !isPaper;
+      orbitLine.material.color.setHex(isPaper ? 0x4f46e5 : 0x7dd3fc);
       eqLine.material.color.setHex(isPaper ? 0x0284c7 : 0x38bdf8);
-      eqLine.material.opacity = isPaper ? 0.35 : 0.24;
+      eqLine.material.opacity = isPaper ? 0.32 : 0.2;
       trailMat.blending = isPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
       trailMat.opacity = isPaper ? 0.65 : 0.88;
       umbraColorUniform.value.setHex(isPaper ? 0x4338ca : 0x312e81);
-      umbraOpacityUniform.value = isPaper ? 0.16 : 0.28;
+      umbraOpacityUniform.value = isPaper ? 0.15 : 0.26;
     }
 
-    // Rotate Earth & ECEF Reference Group by real GMST
+    // Rotate Earth, Drifting Cloud Sphere & ECEF Reference Group by real GMST
     earthMesh.rotation.y = gmstRad;
+    cloudMesh.rotation.y = gmstRad * 1.032 + 0.18;
     ecefGroup.rotation.y = gmstRad;
     ecefGroup.visible = cameraFrame === "ecef";
     orbitLine.material.transparent = cameraFrame === "ecef";
     orbitLine.material.opacity = cameraFrame === "ecef" ? 0.28 : 1.0;
 
-    // Update Sun direction + 3D Earth Umbra Shadow Cone
+    // Update Sun direction, Distant Solar Corona + 3D Earth Umbra Shadow Cone
     if (sunInfo?.uSunEci) {
       const sVec = eciKmToVec3(sunInfo.uSunEci.map(v => v * R_EQ)).normalize();
       sunDirUniform.value.copy(sVec);
       sunLight.position.copy(sVec).multiplyScalar(50);
+      sunCoronaSprite.position.copy(sVec).multiplyScalar(142);
       tmpAntiSun.copy(sVec).negate();
       umbraConeMesh.quaternion.setFromUnitVectors(UP_AXIS, tmpAntiSun);
     }
     umbraConeMesh.visible = Boolean(showUmbraCone);
+    plumeMesh.visible = Boolean(showTransfer && orbitResult.hohmann?.isLowThrust);
 
     const el = orbitResult.elements;
     const hoh = orbitResult.hohmann;
