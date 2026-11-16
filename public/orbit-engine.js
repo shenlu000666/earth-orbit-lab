@@ -389,7 +389,7 @@ export function evaluateSolarEclipse(rSatEciKm, rSunEciKm) {
 
   const proj = rSatEciKm[0] * ux + rSatEciKm[1] * uy + rSatEciKm[2] * uz;
   if (proj >= 0) {
-    return { state: "sunlight", label: "☀ 阳照区", inShadow: false };
+    return { state: "sunlight", label: "阳照区", inShadow: false };
   }
 
   const s = -proj;
@@ -407,12 +407,12 @@ export function evaluateSolarEclipse(rSatEciKm, rSunEciKm) {
   const rPenumbra = EARTH.R_EQ + s * tanPenumbra;
 
   if (perpKm <= rUmbra) {
-    return { state: "umbra", label: "🌑 本影食区", inShadow: true };
+    return { state: "umbra", label: "本影食区", inShadow: true };
   }
   if (perpKm <= rPenumbra) {
-    return { state: "penumbra", label: "🌗 半影过渡", inShadow: true };
+    return { state: "penumbra", label: "半影过渡", inShadow: true };
   }
-  return { state: "sunlight", label: "☀ 阳照区", inShadow: false };
+  return { state: "sunlight", label: "阳照区", inShadow: false };
 }
 
 /**

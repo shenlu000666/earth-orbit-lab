@@ -78,6 +78,11 @@ function persistUserStations(list) {
 
 const state = {
   theme: localStorage.getItem("orbit_theme") === "paper" ? "paper" : "dark",
+  layoutMode: localStorage.getItem("orbit_layout") === "split" ? "split" : "hud",
+  leftDrawerCollapsed: false,
+  pipExpanded: false,
+  pipMinimized: false,
+  analysisDrawerOpen: false,
   tzMode: localStorage.getItem("orbit_tz") === "utc8" ? "utc8" : "utc",
   workbenchTab: "orbit",
   stationEnabled: localStorage.getItem("orbit_station_enabled") !== "0",
@@ -126,7 +131,7 @@ const state = {
   lastTelemetryUiMs: 0,
   gmstRad: computeGMST(Date.now()),
   sunInfo: computeSunPositionECI(Date.now()),
-  shadowInfo: { state: "sunlight", label: "☀ 阳照区", inShadow: false },
+  shadowInfo: { state: "sunlight", label: "阳照区", inShadow: false },
   stationId: "beijing",
   customStation: { id: "custom", name: "自定义地面站", latDeg: 31.23, lonDeg: 121.47, altKm: 0.02 },
   userStations: loadSavedUserStations(),
@@ -157,12 +162,24 @@ const state = {
 const els = {
   utcClockBadge: document.getElementById("utcClockBadge"),
   syncNowBtn: document.getElementById("syncNowBtn"),
+  openCmdPaletteBtn: document.getElementById("openCmdPaletteBtn"),
+  cmdPaletteModal: document.getElementById("cmdPaletteModal"),
+  cmdPaletteInput: document.getElementById("cmdPaletteInput"),
+  cmdPaletteList: document.getElementById("cmdPaletteList"),
   eclipseBadge: document.getElementById("eclipseBadge"),
+  eclipseBadgeText: document.getElementById("eclipseBadgeText"),
+  eclipseLed: document.getElementById("eclipseLed"),
   regimeBadge: document.getElementById("regimeBadge"),
   edgeBadgeText: document.getElementById("edgeBadgeText"),
+  layoutModeBtn: document.getElementById("layoutModeBtn"),
+  layoutModeLabel: document.getElementById("layoutModeLabel"),
   themeToggleBtn: document.getElementById("themeToggleBtn"),
+  themeToggleLabel: document.getElementById("themeToggleLabel"),
+  toggleLeftDrawerBtn: document.getElementById("toggleLeftDrawerBtn"),
+  leftDrawerChevron: document.getElementById("leftDrawerChevron"),
   exportMenuWrap: document.getElementById("exportMenuWrap"),
   exportMenuBtn: document.getElementById("exportMenuBtn"),
+  exportMenuLabel: document.getElementById("exportMenuLabel"),
   exportDropdown: document.getElementById("exportDropdown"),
   exportCsvBtn: document.getElementById("exportCsvBtn"),
   exportOemBtn: document.getElementById("exportOemBtn"),
@@ -193,6 +210,7 @@ const els = {
   applyTleBtn: document.getElementById("applyTleBtn"),
   tleStatusOutput: document.getElementById("tleStatusOutput"),
   lockBaselineBtn: document.getElementById("lockBaselineBtn"),
+  lockBaselineLabel: document.getElementById("lockBaselineLabel"),
   baselineDiffBanner: document.getElementById("baselineDiffBanner"),
   modeAltBtn: document.getElementById("modeAltBtn"),
   modeKepBtn: document.getElementById("modeKepBtn"),
@@ -215,6 +233,8 @@ const els = {
   trueAnomaly: document.getElementById("trueAnomaly"),
   trueAnomalyRange: document.getElementById("trueAnomalyRange"),
   toggleStationMasterBtn: document.getElementById("toggleStationMasterBtn"),
+  stationMasterLed: document.getElementById("stationMasterLed"),
+  stationMasterLabel: document.getElementById("stationMasterLabel"),
   stationOffBanner: document.getElementById("stationOffBanner"),
   enableStationBannerBtn: document.getElementById("enableStationBannerBtn"),
   stationControlsBody: document.getElementById("stationControlsBody"),
@@ -226,6 +246,7 @@ const els = {
   saveCustomStationBtn: document.getElementById("saveCustomStationBtn"),
   deleteCustomStationBtn: document.getElementById("deleteCustomStationBtn"),
   pickMapStationBtn: document.getElementById("pickMapStationBtn"),
+  pickMapStationLabel: document.getElementById("pickMapStationLabel"),
   stationSelect: document.getElementById("stationSelect"),
   minElevation: document.getElementById("minElevation"),
   minElevationRange: document.getElementById("minElevationRange"),
@@ -252,6 +273,8 @@ const els = {
   electricParamsGroup: document.getElementById("electricParamsGroup"),
   spacecraftMass: document.getElementById("spacecraftMass"),
   thrustMN: document.getElementById("thrustMN"),
+  propellantTankLabel: document.getElementById("propellantTankLabel"),
+  propellantTankFill: document.getElementById("propellantTankFill"),
   showTransferToggle: document.getElementById("showTransferToggle"),
   edgeVerifyBtn: document.getElementById("edgeVerifyBtn"),
   edgeVerifyOutput: document.getElementById("edgeVerifyOutput"),
@@ -259,18 +282,25 @@ const els = {
   renderWebglBtn: document.getElementById("renderWebglBtn"),
   renderCanvasBtn: document.getElementById("renderCanvasBtn"),
   vizCard3d: document.getElementById("vizCard3d"),
+  vizCard2d: document.getElementById("vizCard2d"),
+  pipSizeBtn: document.getElementById("pipSizeBtn"),
+  pipCollapseBtn: document.getElementById("pipCollapseBtn"),
   title3dFrame: document.getElementById("title3dFrame"),
   hint3dFrame: document.getElementById("hint3dFrame"),
   cameraFrameSelect: document.getElementById("cameraFrameSelect"),
   fullscreen3dBtn: document.getElementById("fullscreen3dBtn"),
+  fullscreen3dLabel: document.getElementById("fullscreen3dLabel"),
   legendTransferItem: document.getElementById("legendTransferItem"),
   playPauseBtn: document.getElementById("playPauseBtn"),
+  playPauseIcon: document.getElementById("playPauseIcon"),
+  playPauseLabel: document.getElementById("playPauseLabel"),
   timeWarpSelect: document.getElementById("timeWarpSelect"),
   resetCamBtn: document.getElementById("resetCamBtn"),
   subSatReadout: document.getElementById("subSatReadout"),
   orbitWebglCanvas: document.getElementById("orbitWebglCanvas"),
   orbit3dCanvas: document.getElementById("orbit3dCanvas"),
   hud3dOverlay: document.getElementById("hud3dOverlay"),
+  hud3dPickTooltip: document.getElementById("hud3dPickTooltip"),
   toggleTrailBtn: document.getElementById("toggleTrailBtn"),
   toggleUmbraBtn: document.getElementById("toggleUmbraBtn"),
   toggleStationConeBtn: document.getElementById("toggleStationConeBtn"),
@@ -284,6 +314,14 @@ const els = {
   epochPickerLabel: document.getElementById("epochPickerLabel"),
   epochPickerInput: document.getElementById("epochPickerInput"),
   applyEpochBtn: document.getElementById("applyEpochBtn"),
+  toggleAnalysisDrawerBtn: document.getElementById("toggleAnalysisDrawerBtn"),
+  analysisDrawerLabel: document.getElementById("analysisDrawerLabel"),
+  analysisDrawerBody: document.getElementById("analysisDrawerBody"),
+  speedArcBar: document.getElementById("speedArcBar"),
+  altArcBar: document.getElementById("altArcBar"),
+  eclipseSunBar: document.getElementById("eclipseSunBar"),
+  eclipseShadowBar: document.getElementById("eclipseShadowBar"),
+  eclipseRatioText: document.getElementById("eclipseRatioText"),
   mapHintText: document.getElementById("mapHintText"),
   groundTrackWrap: document.getElementById("groundTrackWrap"),
   groundTrackCanvas: document.getElementById("groundTrackCanvas"),
@@ -390,12 +428,35 @@ function applyThemeUI(theme) {
   state.theme = theme === "paper" ? "paper" : "dark";
   document.documentElement.dataset.theme = state.theme;
   localStorage.setItem("orbit_theme", state.theme);
-  els.themeToggleBtn.textContent = state.theme === "paper" ? "🌑 深空座舱" : "☀ 科研白底";
+  if (els.themeToggleLabel) {
+    els.themeToggleLabel.textContent = state.theme === "paper" ? "深空暗场" : "论文白底";
+  }
   markDirty({ all: true });
   renderActive3DView();
   drawGroundTrackMap();
   drawOrbitProfileChart();
   drawSkyplotView();
+}
+
+function applyLayoutModeUI(mode) {
+  state.layoutMode = mode === "split" ? "split" : "hud";
+  document.body.dataset.layout = state.layoutMode;
+  localStorage.setItem("orbit_layout", state.layoutMode);
+  if (els.layoutModeLabel) {
+    els.layoutModeLabel.textContent = state.layoutMode === "hud" ? "分栏科研" : "全屏座舱";
+  }
+  if (state.layoutMode === "split") {
+    els.analysisDrawerBody?.classList.remove("hud-collapsed");
+  } else if (!state.analysisDrawerOpen) {
+    els.analysisDrawerBody?.classList.add("hud-collapsed");
+  }
+  markDirty({ all: true });
+  requestAnimationFrame(() => {
+    renderActive3DView();
+    drawGroundTrackMap();
+    drawOrbitProfileChart();
+    drawSkyplotView();
+  });
 }
 
 function setWorkbenchTab(tabId) {
@@ -419,10 +480,10 @@ function applyCameraFrameUI(frame) {
   if (els.title3dFrame) {
     els.title3dFrame.textContent =
       state.cameraFrame === "ecef"
-        ? "三维地固系轨道视图 (ECEF 3D · 地表静止)"
+        ? "三维地固系轨道视图 · ECEF 3D"
         : state.cameraFrame === "chase"
-        ? "三维星载跟随视角 (Spacecraft Chase 3D)"
-        : "三维地心惯性系轨道视图 (ECI 3D)";
+        ? "三维星载伴飞视角 · CHASE 3D"
+        : "三维地心惯性系轨道视图 · ECI 3D";
   }
   if (els.hint3dFrame) {
     els.hint3dFrame.textContent =
@@ -430,7 +491,7 @@ function applyCameraFrameUI(frame) {
         ? "地球经度锁定静止 · 绿线为 24h 地固相对轨迹（观察静止星悬停与北斗 8 字环）"
         : state.cameraFrame === "chase"
         ? "相机伴飞航天器 · 拖拽可自由环视太阳翼对日指向与下方地球过境"
-        : "拖拽旋转 · 滚轮缩放 · 支持切换 ECEF 地固系与星载跟随视角";
+        : "拖拽旋转 · 滚轮缩放 · 悬停拾取空间目标";
   }
   markDirty({ view3d: true });
 }
@@ -675,15 +736,17 @@ function setPickStationMode(armed) {
   }
   state.pickStationArmed = Boolean(armed);
   els.pickMapStationBtn.classList.toggle("picking", state.pickStationArmed);
-  els.pickMapStationBtn.textContent = state.pickStationArmed ? "🎯 请点击右侧地图…" : "📍 图上选站";
+  if (els.pickMapStationLabel) {
+    els.pickMapStationLabel.textContent = state.pickStationArmed ? "请点击地图…" : "图上选站";
+  }
   els.groundTrackWrap.classList.toggle("pick-armed", state.pickStationArmed);
   setTextIfChanged(
     els.mapHintText,
     state.pickStationArmed
       ? "选站模式已激活：请点击 2D 世界地图任意位置放置自定义地面站"
       : state.stationEnabled
-      ? "离屏加速底图 · 悬停拾取星下点 · 点击台站切换（Alt+点击或点「图上选站」自选坐标）"
-      : "纯轨道净空模式（测站已关闭）· 悬停拾取星下点 · 点击右下「地面测站」可恢复开启"
+      ? "悬停拾取轨迹 · 点击台站切换 · Alt+点击自选坐标"
+      : "纯轨道净空模式（测站已关闭）· 点击右下「地面测站」恢复开启"
   );
 }
 
@@ -693,7 +756,12 @@ function syncStationToggleButtonsUI() {
     els.toggleStationMasterBtn.classList.toggle("active", on);
     els.toggleStationMasterBtn.classList.toggle("muted-off", !on);
     els.toggleStationMasterBtn.setAttribute("aria-pressed", String(on));
-    els.toggleStationMasterBtn.textContent = on ? "📡 测站开启" : "🚫 测站已关";
+  }
+  if (els.stationMasterLed) {
+    els.stationMasterLed.className = `led ${on ? "led-ok" : "led-idle"}`;
+  }
+  if (els.stationMasterLabel) {
+    els.stationMasterLabel.textContent = on ? "测站开启" : "测站已关";
   }
   if (els.toggleStationQuickBtn) {
     els.toggleStationQuickBtn.classList.toggle("active", on);
@@ -844,14 +912,14 @@ function renderNetworkStationChips() {
 }
 
 function refreshStationSelectOptions() {
-  const customLabel = `📍 临时选点 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
+  const customLabel = `[选点] 临时坐标 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
     state.customStation.latDeg >= 0 ? "N" : "S"
   }, ${fmt(Math.abs(state.customStation.lonDeg), 2)}°${state.customStation.lonDeg >= 0 ? "E" : "W"})`;
 
   const userOpts = state.userStations
     .map(
       u =>
-        `<option value="${u.id}" ${u.id === state.stationId ? "selected" : ""}>⭐ ${u.name} (${fmt(
+        `<option value="${u.id}" ${u.id === state.stationId ? "selected" : ""}>[自建] ${u.name} (${fmt(
           Math.abs(u.latDeg),
           2
         )}°${u.latDeg >= 0 ? "N" : "S"}, ${fmt(Math.abs(u.lonDeg), 2)}°${u.lonDeg >= 0 ? "E" : "W"})</option>`
@@ -974,7 +1042,7 @@ function applyTleFromTextarea(sourceLabel = "手动输入 TLE") {
     const ageDays = Math.abs(prop.epochAgeHours || 0) / 24;
     const staleWarn =
       ageDays > 7
-        ? ` | ⚠ 星历历元距仿真时刻已偏离 ${fmt(ageDays, 1)} 天（建议点击「📡 同步」获取最新星历以减小 SGP4 阻力外推偏差）`
+        ? ` | [历元预警] 偏离仿真时刻 ${fmt(ageDays, 1)} 天（建议点击「同步」获取最新星历减小阻力外推偏差）`
         : "";
     els.tleStatusOutput.classList.toggle("tle-age-warn", ageDays > 7);
 
@@ -1285,13 +1353,13 @@ async function copyShareUrl() {
   els.exportDropdown.classList.add("hidden");
   try {
     await navigator.clipboard.writeText(shareUrl);
-    els.exportMenuBtn.textContent = "✓ 分享链接已复制";
+    if (els.exportMenuLabel) els.exportMenuLabel.textContent = "已复制链接";
     els.exportMenuBtn.classList.add("copied");
   } catch {
     window.prompt("复制以下轨道参数分享链接：", shareUrl);
   }
   setTimeout(() => {
-    els.exportMenuBtn.textContent = "📤 导出与分享 ▾";
+    if (els.exportMenuLabel) els.exportMenuLabel.textContent = "导出与分享";
     els.exportMenuBtn.classList.remove("copied");
   }, 2000);
 }
@@ -1339,7 +1407,7 @@ function buildEngineeringSnapshot() {
 
 async function shareCloudSnapshot() {
   els.exportDropdown.classList.add("hidden");
-  els.exportMenuBtn.textContent = "☁ 正在写入 KV…";
+  if (els.exportMenuLabel) els.exportMenuLabel.textContent = "写入 KV…";
   try {
     const resp = await fetch("/api/share", {
       method: "POST",
@@ -1356,7 +1424,7 @@ async function shareCloudSnapshot() {
     }
     try {
       await navigator.clipboard.writeText(data.shortUrl);
-      els.exportMenuBtn.textContent = "✓ 云端短链已复制";
+      if (els.exportMenuLabel) els.exportMenuLabel.textContent = "短链已复制";
       els.exportMenuBtn.classList.add("copied");
     } catch {
       window.prompt("复制以下 Cloudflare KV 工程短链（含完整 TLE 与副星状态）：", data.shortUrl);
@@ -1365,7 +1433,7 @@ async function shareCloudSnapshot() {
     window.alert(`生成云端短链失败：${err.message}`);
   } finally {
     setTimeout(() => {
-      els.exportMenuBtn.textContent = "📤 导出与分享 ▾";
+      if (els.exportMenuLabel) els.exportMenuLabel.textContent = "导出与分享";
       els.exportMenuBtn.classList.remove("copied");
     }, 2400);
   }
@@ -1510,10 +1578,59 @@ function setupControls() {
     btn.addEventListener("click", () => setWorkbenchTab(btn.dataset.wb));
   });
 
-  // Theme & Timezone toggles
+  // Theme, Layout Mode, Drawers & Timezone toggles
   els.themeToggleBtn.addEventListener("click", () => {
     applyThemeUI(state.theme === "dark" ? "paper" : "dark");
     syncUrlWithState();
+  });
+
+  els.layoutModeBtn?.addEventListener("click", () => {
+    applyLayoutModeUI(state.layoutMode === "hud" ? "split" : "hud");
+  });
+
+  els.toggleLeftDrawerBtn?.addEventListener("click", () => {
+    state.leftDrawerCollapsed = !state.leftDrawerCollapsed;
+    document.body.classList.toggle("left-collapsed", state.leftDrawerCollapsed);
+    els.toggleLeftDrawerBtn.setAttribute("aria-expanded", String(!state.leftDrawerCollapsed));
+    if (els.leftDrawerChevron) els.leftDrawerChevron.textContent = state.leftDrawerCollapsed ? "›" : "‹";
+    markDirty({ all: true });
+  });
+
+  els.pipSizeBtn?.addEventListener("click", () => {
+    state.pipExpanded = !state.pipExpanded;
+    state.pipMinimized = false;
+    els.vizCard2d?.classList.toggle("pip-expanded", state.pipExpanded);
+    els.vizCard2d?.classList.remove("pip-minimized");
+    els.pipSizeBtn.textContent = state.pipExpanded ? "还原" : "放大";
+    if (els.pipCollapseBtn) els.pipCollapseBtn.textContent = "收起";
+    markDirty({ map2d: true });
+    setTimeout(() => drawGroundTrackMap(), 260);
+  });
+
+  els.pipCollapseBtn?.addEventListener("click", () => {
+    state.pipMinimized = !state.pipMinimized;
+    els.vizCard2d?.classList.toggle("pip-minimized", state.pipMinimized);
+    els.pipCollapseBtn.textContent = state.pipMinimized ? "展开" : "收起";
+    if (!state.pipMinimized) {
+      markDirty({ map2d: true });
+      drawGroundTrackMap();
+    }
+  });
+
+  els.toggleAnalysisDrawerBtn?.addEventListener("click", () => {
+    state.analysisDrawerOpen = !state.analysisDrawerOpen;
+    els.analysisDrawerBody?.classList.toggle("hud-collapsed", !state.analysisDrawerOpen);
+    els.toggleAnalysisDrawerBtn.setAttribute("aria-expanded", String(state.analysisDrawerOpen));
+    if (els.analysisDrawerLabel) {
+      els.analysisDrawerLabel.textContent = state.analysisDrawerOpen ? "▼ 收起分析舱" : "▲ 展开分析舱";
+    }
+    if (state.analysisDrawerOpen) {
+      markDirty({ profile: true, skyplot: true });
+      requestAnimationFrame(() => {
+        drawOrbitProfileChart();
+        drawSkyplotView();
+      });
+    }
   });
 
   els.utcClockBadge.addEventListener("click", () => {
@@ -1569,7 +1686,7 @@ function setupControls() {
     if (state.baselineOrbit) {
       state.baselineOrbit = null;
       els.lockBaselineBtn.classList.remove("active");
-      els.lockBaselineBtn.textContent = "📌 锁定基准 A";
+      if (els.lockBaselineLabel) els.lockBaselineLabel.textContent = "锁定基准 A";
     } else if (state.orbitResult) {
       const label =
         state.sourceMode === "tle" && state.activeTleName
@@ -1583,7 +1700,7 @@ function setupControls() {
         groundTrack: state.groundTrack.slice()
       };
       els.lockBaselineBtn.classList.add("active");
-      els.lockBaselineBtn.textContent = "✕ 解除基准 A";
+      if (els.lockBaselineLabel) els.lockBaselineLabel.textContent = "解除基准 A";
     }
     if (state.orbitResult) updateTelemetryUI(state.orbitResult);
     markDirty({ map2d: true });
@@ -1698,8 +1815,8 @@ function setupControls() {
     }
   });
   document.addEventListener("fullscreenchange", () => {
-    if (els.fullscreen3dBtn) {
-      els.fullscreen3dBtn.textContent = document.fullscreenElement === els.vizCard3d ? "🗗 退出全屏" : "⛶ 全屏";
+    if (els.fullscreen3dLabel) {
+      els.fullscreen3dLabel.textContent = document.fullscreenElement === els.vizCard3d ? "退出" : "全屏";
     }
     markDirty({ all: true });
   });
@@ -2125,7 +2242,10 @@ function setupControls() {
 
   const togglePlay = () => {
     state.playing = !state.playing;
-    els.playPauseBtn.textContent = state.playing ? "⏸ 暂停" : "▶ 继续";
+    if (els.playPauseLabel) els.playPauseLabel.textContent = state.playing ? "暂停" : "演化";
+    if (els.playPauseIcon) {
+      els.playPauseIcon.innerHTML = `<use href="${state.playing ? "#i-pause" : "#i-play"}"></use>`;
+    }
     els.playPauseBtn.classList.toggle("active", state.playing);
   };
   els.playPauseBtn.addEventListener("click", togglePlay);
@@ -2293,7 +2413,7 @@ function setupControls() {
       }
     }
 
-    // 2) Place map-picked custom station ONLY when explicitly armed (`📍 图上选站`) or holding Alt key (prevents accidental misclicks!)
+    // 2) Place map-picked custom station ONLY when explicitly armed or holding Alt key (prevents accidental misclicks!)
     if (state.pickStationArmed || e.altKey) {
       const lonDeg = (mx / W) * 360 - 180;
       const latDeg = 90 - (my / H) * 180;
@@ -2336,7 +2456,7 @@ function setupControls() {
     els.profileTooltip.classList.remove("hidden");
     els.profileTooltip.textContent =
       `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
-      `v = ${fmt(item.speedKmS, 3)} km/s · ${item.inShadow ? "🌑 本影" : "☀ 阳照"}`;
+      `v = ${fmt(item.speedKmS, 3)} km/s · ${item.inShadow ? "本影食" : "阳照"}`;
     const leftPx = Math.min(Math.max(8, mx + 10), Math.max(8, rect.width - 285));
     els.profileTooltip.style.left = `${leftPx}px`;
     els.profileTooltip.style.top = "10px";
@@ -2533,7 +2653,7 @@ function renderPassTable(station) {
 
   if (!state.stationEnabled || !station) {
     setTextIfChanged(els.passStationSubtitle, "地面测控站已关闭（纯轨道净空模式）· 不绘制测站与通信视场锥");
-    els.passTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:18px 8px;">当前已关闭地面测控站显示与过境轮询 &nbsp;<button type="button" data-enable-station="1" class="btn-small active">📡 重新开启地面测控站</button></td></tr>`;
+    els.passTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:18px 8px;">当前已关闭地面测控站显示与过境轮询 &nbsp;<button type="button" data-enable-station="1" class="btn-small active">重新开启地面测控站</button></td></tr>`;
     return;
   }
 
@@ -2561,7 +2681,7 @@ function renderPassTable(station) {
         <td>${formatPassTimeShort(p.aosUtcMs)} (${Math.round(p.aosAzimuthDeg)}°)</td>
         <td class="pass-peak">${fmt(p.maxElevationDeg, 1)}° · ${Math.round(p.minRangeKm)} km</td>
         <td>${formatPassTimeShort(p.losUtcMs)} (${Math.round(p.losAzimuthDeg)}°)</td>
-        <td>${formatDuration(p.durationSec)}${p.opticalVisible ? '<span class="badge-optical">🌟 肉眼可见</span>' : ""}</td>
+        <td>${formatDuration(p.durationSec)}${p.opticalVisible ? '<span class="badge-optical">光学可见</span>' : ""}</td>
       </tr>
     `
     )
@@ -2618,24 +2738,36 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
   updateTelemetryUI(res);
 }
 
+function setKpiSplit(el, numStr, unitStr) {
+  if (!el) return;
+  const html = `${numStr}<span class="unit">${unitStr}</span>`;
+  if (el._lastHtml !== html) {
+    el.innerHTML = html;
+    el._lastHtml = html;
+  }
+}
+
 function updateTelemetryUI(res) {
   const { elements: el, kinematics: kin, instantaneous: inst, perturbations: pert, drag, hohmann } = res;
   const sub = inst.subSatellite;
 
   setTextIfChanged(els.utcClockBadge, formatClockFull(getSimUtcMs()));
-  setTextIfChanged(els.eclipseBadge, state.shadowInfo.label);
+  setTextIfChanged(els.eclipseBadgeText || els.eclipseBadge, state.shadowInfo.label);
+  if (els.eclipseLed) {
+    els.eclipseLed.className = `led ${state.shadowInfo.inShadow ? "led-idle" : "led-warn"}`;
+  }
   els.eclipseBadge.classList.toggle("pill-amber", !state.shadowInfo.inShadow);
   els.eclipseBadge.classList.toggle("pill-shadow", state.shadowInfo.inShadow);
 
   setTextIfChanged(
     els.regimeBadge,
-    state.sourceMode === "tle" ? `🛰 SGP4 · ${state.activeTleName}` : res.regime
+    state.sourceMode === "tle" ? `SGP4 · ${state.activeTleName}` : res.regime
   );
 
   const effWarp = getEffectiveTimeWarp();
   setTextIfChanged(
     els.hud3dOverlay,
-    `仿真 ${formatSignedOffset(state.simElapsedSec)} · ${Math.round(effWarp)}× · ${state.shadowInfo.label}`
+    `${formatSignedOffset(state.simElapsedSec)} · ${Math.round(effWarp)}× · ${state.shadowInfo.label}`
   );
   setTextIfChanged(els.timelineOffsetReadout, formatSignedOffset(state.simElapsedSec));
   if (els.timelineScrubber && !state.scrubbingTimeline && kin.periodSec > 0) {
@@ -2644,40 +2776,62 @@ function updateTelemetryUI(res) {
   }
   syncEpochPickerInput();
 
-  setTextIfChanged(els.kpiPeriod, `${fmt(kin.periodMin, 2)} min`);
+  setKpiSplit(els.kpiPeriod, fmt(kin.periodMin, 2), "min");
   setTextIfChanged(
     els.kpiPeriodSub,
-    `${formatDuration(kin.periodSec)} · ${fmt(kin.revsPerSolarDay, 2)} 圈/日`
+    `${formatDuration(kin.periodSec)} · ${fmt(kin.revsPerSolarDay, 2)} rev/d`
   );
 
-  setTextIfChanged(els.kpiSpeed, `${fmt(inst.speedKmS, 3)} km/s`);
+  setKpiSplit(els.kpiSpeed, fmt(inst.speedKmS, 3), "km/s");
   setTextIfChanged(
     els.kpiSpeedSub,
-    `近地 ${fmt(kin.vPerigeeKmS, 2)} · 远地 ${fmt(kin.vApogeeKmS, 2)} km/s`
+    `Vp ${fmt(kin.vPerigeeKmS, 2)} · Va ${fmt(kin.vApogeeKmS, 2)}`
   );
 
-  setTextIfChanged(els.kpiAlt, `${fmt(sub.altKm, 1)} km`);
-  setTextIfChanged(els.kpiAltSub, `标称 ${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
+  setKpiSplit(els.kpiAlt, fmt(sub.altKm, 1), "km");
+  setTextIfChanged(els.kpiAltSub, `${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
 
-  setTextIfChanged(els.kpiAe, `${fmt(el.semiMajorAxisKm, 1)} km`);
-  setTextIfChanged(els.kpiAeSub, `偏心率 e = ${fmt(el.eccentricity, 5)}`);
+  setKpiSplit(els.kpiAe, fmt(el.semiMajorAxisKm, 1), "km");
+  setTextIfChanged(els.kpiAeSub, `e = ${fmt(el.eccentricity, 5)}`);
 
   const raanSign = pert.nodalPrecessionDegPerDay >= 0 ? "+" : "";
-  setTextIfChanged(els.kpiRaanDot, `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 4)} °/d`);
+  setKpiSplit(els.kpiRaanDot, `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 4)}`, "°/d");
   setTextIfChanged(
     els.kpiRaanDotSub,
     pert.isSunSync
-      ? "满足太阳同步条件 (≈ +0.9856°/d)"
-      : `近地点进动 ω̇ = ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`
+      ? "SSO 太阳同步 (+0.9856°/d)"
+      : `ω̇ = ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`
   );
 
   const effFootRad = computeElevationFootprintAngle(inst.radiusKm, state.minElevationDeg);
   const effSwathKm = EARTH.R_EQ * effFootRad;
-  setTextIfChanged(els.kpiSwath, `${fmt(effSwathKm, 0)} km`);
+  setKpiSplit(els.kpiSwath, fmt(effSwathKm, 0), "km");
   setTextIfChanged(
     els.kpiSwathSub,
-    `仰角 ≥${Math.round(state.minElevationDeg)}° · 理想视距 ${fmt(inst.swathRadiusKm, 0)} km`
+    `El ≥ ${Math.round(state.minElevationDeg)}° · MAX ${fmt(inst.swathRadiusKm, 0)} km`
   );
+
+  // Update SpaceX Dual SVG Arc Gauges & Phase / Propellant Micro-Bars
+  if (els.speedArcBar) {
+    const vNorm = Math.max(0.06, Math.min(1, inst.speedKmS / 10.8));
+    els.speedArcBar.setAttribute("stroke-dasharray", `${(vNorm * 104).toFixed(1)} 140`);
+  }
+  if (els.altArcBar) {
+    const altNorm = Math.max(0.06, Math.min(1, Math.log10(Math.max(100, sub.altKm) / 80) / Math.log10(45000 / 80)));
+    els.altArcBar.setAttribute("stroke-dasharray", `${(altNorm * 104).toFixed(1)} 140`);
+  }
+  if (els.propellantTankFill && els.propellantTankLabel) {
+    const pmfPct = Math.max(0, Math.min(99.9, hohmann.propellantMassFraction * 100));
+    els.propellantTankFill.style.width = `${pmfPct.toFixed(1)}%`;
+    setTextIfChanged(els.propellantTankLabel, `${fmt(pmfPct, 1)}% 工质 / ${fmt(100 - pmfPct, 1)}% 干重`);
+  }
+  if (els.eclipseSunBar && els.eclipseShadowBar && kin.periodMin > 0) {
+    const shadowPct = Math.max(0, Math.min(100, (state.orbitProfile.exactEclipseMin / kin.periodMin) * 100));
+    const sunPct = 100 - shadowPct;
+    els.eclipseSunBar.style.width = `${sunPct.toFixed(1)}%`;
+    els.eclipseShadowBar.style.width = `${shadowPct.toFixed(1)}%`;
+    setTextIfChanged(els.eclipseRatioText, `${Math.round(sunPct)}% 阳照`);
+  }
 
   const latDir = sub.latDeg >= 0 ? "N" : "S";
   const lonDir = sub.lonDeg >= 0 ? "E" : "W";
@@ -2708,7 +2862,7 @@ function updateTelemetryUI(res) {
       const sgn = v => (v >= 0 ? `+${fmt(v, 2)}` : fmt(v, 2));
       els.baselineDiffBanner.innerHTML = `
         <div class="isl-row">
-          <span>📌 基准 A: <strong>${state.baselineOrbit.label}</strong></span>
+          <span>[基准 A] <strong>${state.baselineOrbit.label}</strong></span>
           <span>ΔT: ${sgn(dT)} min</span>
         </div>
         <div class="isl-row">
@@ -2721,14 +2875,14 @@ function updateTelemetryUI(res) {
 
   if (state.stationLook) {
     const lk = state.stationLook;
-    const statusIcon = lk.visible ? "🟢 测控可见" : "⚪ 门限下";
+    const statusIcon = lk.visible ? "[锁定]" : "[待机]";
     const walkerExtra =
       state.constellationData.satellites.length > 0
         ? ` | 星座可见 ${state.constellationData.visibleAtStationCount}/${state.constellationData.satellites.length}`
         : "";
     setTextIfChanged(
       els.stationLiveReadout,
-      `${statusIcon} | Az ${fmt(lk.azimuthDeg, 1)}° · El ${lk.elevationDeg >= 0 ? "+" : ""}${fmt(
+      `${statusIcon} Az ${fmt(lk.azimuthDeg, 1)}° · El ${lk.elevationDeg >= 0 ? "+" : ""}${fmt(
         lk.elevationDeg,
         1
       )}° · ${fmt(lk.rangeKm, 0)} km${walkerExtra}`
@@ -2758,7 +2912,7 @@ function updateTelemetryUI(res) {
       const cov = state.networkCoverage;
       els.networkCoverageReadout.innerHTML = `
         <div class="isl-row">
-          <span>📡 联合测控网 (${cov.stationCount} 站协同)</span>
+          <span>联合测控网 (${cov.stationCount} 站协同)</span>
           <span class="${liveLocks > 0 ? "isl-clear" : ""}">瞬时接力 ${liveLocks}/${cov.stationCount} 站</span>
         </div>
         <div class="isl-row">
@@ -2786,9 +2940,9 @@ function updateTelemetryUI(res) {
           <div class="isl-row">
             <span style="color:${sec.color}">● ${sec.shortName}</span>
             <span>${Math.round(sec.rangeKm)} km · ${fmt(sec.relSpeedKmS, 2)} km/s</span>
-            <span class="${sec.islUnobstructed ? "isl-clear" : "isl-blocked"}">${
-            sec.islUnobstructed ? "🟢 星间直视" : "🔴 地球遮挡"
-          }</span>
+            <span class="${sec.islUnobstructed ? "isl-clear" : "isl-blocked"}"><i class="led ${
+            sec.islUnobstructed ? "led-ok" : "led-err"
+          }"></i> ${sec.islUnobstructed ? "星间直视" : "地球遮挡"}</span>
           </div>
         `
         )
@@ -3079,7 +3233,7 @@ function drawSkyplotView() {
       ? "纯轨道净空模式 (测站关闭)"
       : selPass
       ? `过境 #${(state.passes.indexOf(selPass) + 1) || 1} · 峰值 ${fmt(selPass.maxElevationDeg, 1)}°${
-          selPass.opticalVisible ? " 🌟" : ""
+          selPass.opticalVisible ? " [光学]" : ""
         }`
       : state.stationLook?.elevationDeg >= 0
       ? `实时 El +${fmt(state.stationLook.elevationDeg, 1)}° · Az ${Math.round(state.stationLook.azimuthDeg)}°`
@@ -3260,6 +3414,7 @@ async function verifyWithEdgeApi() {
 }
 
 // Initialize Application
+applyLayoutModeUI(state.layoutMode);
 applyThemeUI(state.theme);
 initPresetsAndCatalogs();
 setupControls();

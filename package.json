@@ -11,6 +11,8 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
     "wrangler": "^4.45.0"
   },
   "dependencies": {

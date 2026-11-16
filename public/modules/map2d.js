@@ -185,13 +185,25 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       ctx.stroke();
 
       const [sunX, sunY] = lonLatToXY(sunInfo.subsolarLonDeg, sunInfo.subsolarLatDeg, W, H);
-      ctx.fillStyle = theme === "paper" ? "rgba(217, 119, 6, 0.2)" : "rgba(250, 204, 21, 0.25)";
+      ctx.save();
+      ctx.fillStyle = theme === "paper" ? "rgba(217, 119, 6, 0.18)" : "rgba(250, 204, 21, 0.2)";
       ctx.beginPath();
-      ctx.arc(sunX, sunY, 8, 0, Math.PI * 2);
+      ctx.arc(sunX, sunY, 8.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = pal.satCore;
+      ctx.lineWidth = 1.25;
+      for (let r = 0; r < 8; r++) {
+        const ang = (r * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(sunX + Math.cos(ang) * 4.5, sunY + Math.sin(ang) * 4.5);
+        ctx.lineTo(sunX + Math.cos(ang) * 7.2, sunY + Math.sin(ang) * 7.2);
+        ctx.stroke();
+      }
       ctx.fillStyle = pal.satCore;
-      ctx.font = "11px sans-serif";
-      ctx.fillText("☀", sunX - 5, sunY + 4);
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     if (!orbitResult || groundTrack.length === 0) return;

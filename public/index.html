@@ -3,45 +3,177 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#050914" />
+  <meta name="theme-color" content="#03060d" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化平台（Earth Orbit Lab v4.0）：支持 WebGL 日夜地球、ECI/ECEF/星载跟随视角、全链路 SGP4 递推、脉冲霍曼与电推三维螺旋变轨、地面测控站自定义开关与多站接力网络、射频多普勒频移及矢量科研出图。"
+    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v5.0）：无界三维日夜云层地球、ECI/ECEF/星载伴飞视角、全链路 SGP4 递推、脉冲霍曼与电推三维螺旋变轨、多站联合测控网与矢量科研出图。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab v4.0" />
+  <meta property="og:title" content="EARTH ORBIT LAB v5.0 · 地球卫星轨道与空间态势座舱" />
   <meta
     property="og:description"
-    content="WebGL 真实日夜地球 · 全链路 SGP4 实时追踪 · 霍曼/电推异面变轨与阻力衰减 · 多星星间链路与科研双主题。"
+    content="无界空间 HUD 座舱 · 高真实感云层大气地球 · 全链路 SGP4 · 霍曼/电推三维螺旋与多站多普勒测控。"
   />
   <meta property="og:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://earth-orbit-lab.pages.dev/api/og" />
+  <link rel="preload" href="/fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <title>地球卫星轨道计算与测控可视化平台 · Earth Orbit Lab</title>
+  <title>EARTH ORBIT LAB · 地球卫星轨道与测控态势座舱</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body data-layout="hud">
+  <!-- Precision Monoline Aerospace SVG Icon Sprite Sheet (Zero System Emojis) -->
+  <svg class="svg-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="i-orbit" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.2" />
+        <ellipse cx="12" cy="12" rx="9.6" ry="4.2" transform="rotate(-28 12 12)" />
+        <circle cx="19.2" cy="8.2" r="1.6" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-dish" viewBox="0 0 24 24">
+        <path d="M4.5 19.5l4-4" />
+        <path d="M6.2 9.8a6.8 6.8 0 0 0 8 8l-8-8z" />
+        <path d="M12.5 11.5l4-4" />
+        <circle cx="17.2" cy="6.8" r="1.2" />
+        <path d="M14.5 4.2a6.5 6.5 0 0 1 5.3 5.3" />
+      </symbol>
+      <symbol id="i-thruster" viewBox="0 0 24 24">
+        <path d="M4.5 9.5l6.5-3.5v12l-6.5-3.5z" />
+        <path d="M11 9.5h5m-5 5h7m-7-2.5h9" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2.5v2.2m0 14.6v2.2M2.5 12h2.2m14.6 0h2.2M5.3 5.3l1.6 1.6m10.2 10.2l1.6 1.6m0-13.4l-1.6 1.6M6.9 17.1l-1.6 1.6" />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z" />
+      </symbol>
+      <symbol id="i-export" viewBox="0 0 24 24">
+        <path d="M12 3.5v11m0-11L8.2 7.3M12 3.5l3.8 3.8" />
+        <path d="M4.5 14.5v4A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-4" />
+      </symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24">
+        <path d="M6.8 18.5h10.7a3.8 3.8 0 0 0 .4-7.6 5.2 5.2 0 0 0-10-1.4A4.2 4.2 0 0 0 6.8 18.5z" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path d="M10 13a4.2 4.2 0 0 0 6 .4l2.2-2.2a4.2 4.2 0 0 0-6-6L10.8 6.6" />
+        <path d="M14 11a4.2 4.2 0 0 0-6-.4L5.8 12.8a4.2 4.2 0 0 0 6 6l1.4-1.4" />
+      </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <rect x="3.5" y="6.5" width="17" height="12" rx="2" />
+        <circle cx="12" cy="12.5" r="3" />
+        <path d="M8.5 6.5l1.2-2h4.6l1.2 2" />
+      </symbol>
+      <symbol id="i-vector" viewBox="0 0 24 24">
+        <path d="M4 18C8 6 16 6 20 18" />
+        <circle cx="4" cy="18" r="1.6" />
+        <circle cx="20" cy="18" r="1.6" />
+        <circle cx="12" cy="7" r="1.6" />
+      </symbol>
+      <symbol id="i-table" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="1.8" />
+        <path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15" />
+      </symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24">
+        <path d="M6.5 3.5H14l4 4v13H6.5z" />
+        <path d="M14 3.5v4h4M8.5 12h7M8.5 15.5h5" />
+      </symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24">
+        <rect x="3.5" y="5" width="17" height="15.5" rx="1.8" />
+        <path d="M3.5 9.5h17M8 3v3.5M16 3v3.5" />
+      </symbol>
+      <symbol id="i-crosshair" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="6.5" />
+        <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+        <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h16M4 12h16M4 17h16" />
+        <circle cx="9" cy="7" r="2" />
+        <circle cx="15" cy="12" r="2" />
+        <circle cx="10" cy="17" r="2" />
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path d="M5 4h11.5L20 7.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" />
+        <path d="M8 4v5h7V4M7.5 20v-6.5h9V20" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M4.5 6.5h15M9 6.5V4.5h6v2M6.5 6.5l1 13h9l1-13" />
+      </symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24">
+        <path d="M13 2.5L5.5 13H11l-1 8.5L18.5 11H13z" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <polygon points="7,5 19,12 7,19" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24">
+        <rect x="6.5" y="5" width="3.5" height="14" rx="0.8" fill="currentColor" stroke="none" />
+        <rect x="14" y="5" width="3.5" height="14" rx="0.8" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24">
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+      </symbol>
+      <symbol id="i-collapse" viewBox="0 0 24 24">
+        <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+      </symbol>
+      <symbol id="i-step-back" viewBox="0 0 24 24">
+        <path d="M6 6v12M18 6l-8.5 6 8.5 6z" />
+      </symbol>
+      <symbol id="i-step-fwd" viewBox="0 0 24 24">
+        <path d="M18 6v12M6 6l8.5 6L6 18z" />
+      </symbol>
+      <symbol id="i-sync" viewBox="0 0 24 24">
+        <path d="M19.5 8.5A8 8 0 0 0 5.6 7.2L4 9m16-4v4h-4" />
+        <path d="M4.5 15.5a8 8 0 0 0 13.9 1.3L20 15M4 19v-4h4" />
+      </symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24">
+        <path d="M9 4h6l-1 6 3 2.5V14H7v-1.5L10 10zM12 14v6.5" />
+      </symbol>
+      <symbol id="i-layout" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M8.5 4v16M8.5 14h12.5" />
+      </symbol>
+      <symbol id="i-cmd" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="M16 16l4.5 4.5" />
+      </symbol>
+    </defs>
+  </svg>
+
   <div class="bg-grid" aria-hidden="true"></div>
 
+  <!-- Ultra-Slim Aerospace Telemetry Topbar -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">
         <svg viewBox="0 0 36 36" fill="none">
-          <circle cx="18" cy="18" r="7.2" stroke="currentColor" stroke-width="2" fill="rgba(56,189,248,0.16)" />
-          <ellipse cx="18" cy="18" rx="15" ry="6.5" transform="rotate(-28 18 18)" stroke="#a78bfa" stroke-width="1.8" />
-          <circle cx="29.5" cy="12" r="2.7" fill="#facc15" />
+          <circle cx="18" cy="18" r="6.6" stroke="currentColor" stroke-width="1.6" />
+          <ellipse cx="18" cy="18" rx="15" ry="6.2" transform="rotate(-26 18 18)" stroke="currentColor" stroke-width="1.4" opacity="0.85" />
+          <circle cx="29.4" cy="12.2" r="2.3" fill="currentColor" />
+          <path d="M4 9V4h5M32 27v5h-5" stroke="currentColor" stroke-width="1.2" opacity="0.45" />
         </svg>
       </div>
-      <div>
+      <div class="brand-copy">
         <div class="brand-title-row">
-          <h1>地球卫星轨道计算与测控平台</h1>
-          <span class="version-tag">v4.0</span>
+          <span class="mission-code">EARTH ORBIT LAB</span>
+          <h1>地球卫星轨道与测控座舱</h1>
+          <span class="version-tag">v5.0</span>
         </div>
-        <p class="subtitle">WebGL 真实地球 · 全链路 SGP4 递推 · 脉冲/电推异面机动与测控过境分析</p>
       </div>
+      <button
+        type="button"
+        id="openCmdPaletteBtn"
+        class="cmd-trigger-btn"
+        title="打开全局快捷指令与卫星检索面板 (Ctrl+K)"
+      >
+        <svg class="ico"><use href="#i-cmd"></use></svg>
+        <span>快捷指令</span>
+        <kbd>Ctrl K</kbd>
+      </button>
     </div>
 
     <div class="topbar-meta">
@@ -50,71 +182,88 @@
           type="button"
           id="utcClockBadge"
           class="pill pill-mono pill-clickable"
-          title="点击一键切换 UTC 世界协调时 / UTC+8 北京时间"
+          title="点击切换 UTC 世界协调时 / UTC+8 北京时间"
         >
           UTC —
         </button>
-        <button type="button" id="syncNowBtn" class="btn-small" title="将仿真时钟重置为当前真实时刻">
-          ⏱ 同步当前
+        <button type="button" id="syncNowBtn" class="btn-small btn-icon-label" title="将仿真时钟同步至当前真实时刻">
+          <svg class="ico"><use href="#i-sync"></use></svg>
+          <span>实时同步</span>
         </button>
       </div>
 
       <div class="status-capsule">
-        <span id="eclipseBadge" class="pill pill-amber">☀ 阳照区</span>
+        <span id="eclipseBadge" class="pill pill-amber">
+          <i id="eclipseLed" class="led led-warn" aria-hidden="true"></i>
+          <span id="eclipseBadgeText">阳照区</span>
+        </span>
         <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
         <span id="edgeBadge" class="pill pill-emerald">
-          <i class="pulse-dot" aria-hidden="true"></i>
-          <span id="edgeBadgeText">Edge 检测中</span>
+          <i class="led led-ok pulse-dot" aria-hidden="true"></i>
+          <span id="edgeBadgeText">EDGE 检测中</span>
         </span>
       </div>
 
       <button
         type="button"
-        id="themeToggleBtn"
-        class="btn-small btn-theme"
-        title="切换深空测控暗色主题 / 科研论文白底印刷主题"
+        id="layoutModeBtn"
+        class="btn-small btn-icon-label"
+        title="在「全屏无界空间座舱 HUD」与「双栏科研工作台」布局之间切换"
       >
-        ☀ 科研白底
+        <svg class="ico"><use href="#i-layout"></use></svg>
+        <span id="layoutModeLabel">分栏科研</span>
+      </button>
+
+      <button
+        type="button"
+        id="themeToggleBtn"
+        class="btn-small btn-icon-label"
+        title="切换深空暗场座舱主题 / 科研论文白底印刷主题"
+      >
+        <svg class="ico"><use href="#i-sun"></use></svg>
+        <span id="themeToggleLabel">论文白底</span>
       </button>
 
       <div class="dropdown-wrap" id="exportMenuWrap">
         <button
           type="button"
           id="exportMenuBtn"
-          class="btn-share"
+          class="btn-share btn-icon-label"
           aria-expanded="false"
           aria-haspopup="menu"
         >
-          📤 导出与分享 ▾
+          <svg class="ico"><use href="#i-export"></use></svg>
+          <span id="exportMenuLabel">导出与分享</span>
         </button>
         <div id="exportDropdown" class="dropdown-menu hidden" role="menu">
           <button type="button" id="shareCloudBtn" class="dropdown-item" role="menuitem">
-            <span>☁ 生成云端工程短链</span>
-            <small>Cloudflare KV</small>
+            <span class="dd-left"><svg class="ico"><use href="#i-cloud"></use></svg>生成云端工程短链</span>
+            <small>KV 90d</small>
           </button>
           <button type="button" id="shareUrlBtn" class="dropdown-item" role="menuitem">
-            <span>🔗 复制完整状态分享链接</span>
-            <small>URL 参数</small>
+            <span class="dd-left"><svg class="ico"><use href="#i-link"></use></svg>复制状态参数链接</span>
+            <small>URL</small>
+          </button>
+          <div class="dropdown-divider"></div>
+          <button type="button" id="exportSvgBtn" class="dropdown-item" role="menuitem">
+            <span class="dd-left"><svg class="ico"><use href="#i-vector"></use></svg>导出无损矢量学术图</span>
+            <small>SVG</small>
           </button>
           <button type="button" id="exportPngBtn" class="dropdown-item" role="menuitem">
-            <span>📷 导出高清四联科研快照</span>
-            <small>1600×900 PNG</small>
-          </button>
-          <button type="button" id="exportSvgBtn" class="dropdown-item" role="menuitem">
-            <span>📐 导出无损矢量学术图表</span>
-            <small>SVG 论文插图</small>
+            <span class="dd-left"><svg class="ico"><use href="#i-camera"></use></svg>导出四联高清快照</span>
+            <small>1600×900</small>
           </button>
           <div class="dropdown-divider"></div>
           <button type="button" id="exportCsvBtn" class="dropdown-item" role="menuitem">
-            <span>📥 导出双周期三维星历表</span>
-            <small>CSV 表格</small>
+            <span class="dd-left"><svg class="ico"><use href="#i-table"></use></svg>导出双周期三维星历</span>
+            <small>CSV</small>
           </button>
           <button type="button" id="exportOemBtn" class="dropdown-item" role="menuitem">
-            <span>📄 导出国际标准星历报文</span>
-            <small>CCSDS OEM 2.0</small>
+            <span class="dd-left"><svg class="ico"><use href="#i-doc"></use></svg>导出国际标准星历报文</span>
+            <small>OEM 2.0</small>
           </button>
           <button type="button" id="exportIcsBtn" class="dropdown-item" role="menuitem">
-            <span>📅 导出 24h 测站过境观测提醒</span>
+            <span class="dd-left"><svg class="ico"><use href="#i-calendar"></use></svg>导出 24h 过境日历提醒</span>
             <small>iCal .ics</small>
           </button>
         </div>
@@ -122,9 +271,21 @@
     </div>
   </header>
 
+  <!-- Floating Collapse Handle for Left Console in Spatial HUD Mode -->
+  <button
+    type="button"
+    id="toggleLeftDrawerBtn"
+    class="hud-drawer-tab"
+    aria-expanded="true"
+    title="收起或展开左侧任务控制舱"
+  >
+    <span id="leftDrawerChevron">‹</span>
+    <span class="drawer-tab-label">控制舱</span>
+  </button>
+
   <main class="workspace">
-    <!-- Left Cockpit Workbench (Ordered second on mobile so Earth visualizers stay above the fold) -->
-    <aside class="panel controls-panel" aria-label="航天器轨道与测控工作台">
+    <!-- Left Tactical Mission Console -->
+    <aside id="leftCockpitPanel" class="panel panel-reticle controls-panel" aria-label="航天器轨道与测控工作台">
       <div class="workbench-tabs" role="tablist" aria-label="控制工作台模块切换">
         <button
           type="button"
@@ -134,7 +295,8 @@
           class="wb-tab active"
           data-wb="orbit"
         >
-          🛰 轨道设定
+          <svg class="ico"><use href="#i-orbit"></use></svg>
+          <span>轨道设定</span>
         </button>
         <button
           type="button"
@@ -144,7 +306,8 @@
           class="wb-tab"
           data-wb="station"
         >
-          📡 测控与星座
+          <svg class="ico"><use href="#i-dish"></use></svg>
+          <span>测控与星座</span>
         </button>
         <button
           type="button"
@@ -154,7 +317,8 @@
           class="wb-tab"
           data-wb="maneuver"
         >
-          🚀 机动与阻力
+          <svg class="ico"><use href="#i-thruster"></use></svg>
+          <span>机动与阻力</span>
         </button>
       </div>
 
@@ -162,25 +326,13 @@
       <div id="wbPaneOrbit" class="wb-pane">
         <section class="panel-section">
           <div class="section-header">
-            <h2>卫星轨道来源</h2>
+            <h2>轨道数据源</h2>
             <div class="segmented" role="tablist" aria-label="卫星数据源切换">
-              <button
-                type="button"
-                id="sourcePresetBtn"
-                role="tab"
-                aria-selected="true"
-                class="seg-btn active"
-              >
+              <button type="button" id="sourcePresetBtn" role="tab" aria-selected="true" class="seg-btn active">
                 经典预设
               </button>
-              <button
-                type="button"
-                id="sourceTleBtn"
-                role="tab"
-                aria-selected="false"
-                class="seg-btn"
-              >
-                🛰 实时 TLE (SGP4)
+              <button type="button" id="sourceTleBtn" role="tab" aria-selected="false" class="seg-btn">
+                实时 TLE · SGP4
               </button>
             </div>
           </div>
@@ -194,26 +346,29 @@
           <!-- Live CelesTrak TLE / Custom SGP4 -->
           <div id="sourceTleGroup" class="input-group-stack hidden">
             <div class="field search-field-wrap">
-              <label for="satSearchInput">全球在轨卫星模糊检索（Cloudflare KV 缓存 CelesTrak 实时库）</label>
+              <label for="satSearchInput">全球在轨卫星检索（KV 实时库 · 支持一键加副星）</label>
               <input
                 type="search"
                 id="satSearchInput"
                 class="search-input"
-                placeholder="输入中英文名或编号：天和 / 北斗 / 风云 / 星链 / ISS / 48274…"
+                placeholder="输入中英文或编号：天和 / 北斗 / 伽利略 / 星链 / ISS / 48274…"
                 autocomplete="off"
               />
               <div id="satSearchResults" class="search-results hidden" role="listbox" aria-label="卫星搜索候选列表"></div>
             </div>
             <div class="field">
-              <label for="liveTleSelect">精选标杆航天器快速切换</label>
+              <label for="liveTleSelect">标杆航天器快速切换</label>
               <div class="inline-row">
                 <select id="liveTleSelect" class="select-full"></select>
-                <button type="button" id="fetchLiveTleBtn" class="btn-small active">📡 同步</button>
+                <button type="button" id="fetchLiveTleBtn" class="btn-small active btn-icon-label">
+                  <svg class="ico"><use href="#i-sync"></use></svg>
+                  <span>同步</span>
+                </button>
               </div>
             </div>
             <div class="field">
               <div class="field-top">
-                <label for="customCatnrInput">按 NORAD 编号检索</label>
+                <label for="customCatnrInput">NORAD 目录编号</label>
                 <div class="inline-row">
                   <div class="num-wrap">
                     <input type="number" id="customCatnrInput" min="1" max="999999" placeholder="25544" value="25544" />
@@ -223,11 +378,12 @@
               </div>
             </div>
             <div class="field">
-              <label for="tleTextarea">两行根数报文（支持粘贴 2/3 行 TLE，全链路 SGP4 递推）</label>
+              <label for="tleTextarea">两行根数报文（2/3 行 TLE 原生 SGP4 递推）</label>
               <textarea id="tleTextarea" class="tle-textarea" rows="3" spellcheck="false"></textarea>
             </div>
-            <button type="button" id="applyTleBtn" class="btn-edge">
-              ⚡ 全链路 SGP4 解算轨道与过境
+            <button type="button" id="applyTleBtn" class="btn-edge btn-icon-label">
+              <svg class="ico"><use href="#i-bolt"></use></svg>
+              <span>全链路 SGP4 锁定解算</span>
             </button>
             <div id="tleStatusOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
           </div>
@@ -235,15 +391,16 @@
 
         <section class="panel-section">
           <div class="section-header">
-            <h2>轨道根数调节</h2>
+            <h2>古典轨道六根数</h2>
             <div class="inline-row">
               <button
                 type="button"
                 id="lockBaselineBtn"
-                class="btn-small"
-                title="将当前轨道锁定为基准方案 A，调节新参数时实时对比周期、幅宽与变轨 Δv 差值"
+                class="btn-small btn-icon-label"
+                title="锁定当前轨道为基准方案 A，实时对比方案 B 参数差值"
               >
-                📌 锁定基准 A
+                <svg class="ico"><use href="#i-pin"></use></svg>
+                <span id="lockBaselineLabel">锁定基准 A</span>
               </button>
               <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
                 <button
@@ -254,7 +411,7 @@
                   aria-controls="altInputsGroup"
                   class="seg-btn active"
                 >
-                  近/远地点
+                  h<sub>p</sub> / h<sub>a</sub>
                 </button>
                 <button
                   type="button"
@@ -276,7 +433,7 @@
           <div id="altInputsGroup" class="input-group-stack" role="tabpanel" aria-labelledby="modeAltBtn">
             <div class="field">
               <div class="field-top">
-                <label for="perigeeAlt">近地点高度 h<sub>p</sub> <small class="scale-tag">对数刻度</small></label>
+                <label for="perigeeAlt">近地点高度 h<sub>p</sub> <small class="scale-tag">LOG</small></label>
                 <div class="num-wrap">
                   <input type="number" id="perigeeAlt" min="80" max="400000" step="1" value="408" />
                   <span>km</span>
@@ -295,7 +452,7 @@
 
             <div class="field">
               <div class="field-top">
-                <label for="apogeeAlt">远地点高度 h<sub>a</sub> <small class="scale-tag">对数刻度</small></label>
+                <label for="apogeeAlt">远地点高度 h<sub>a</sub> <small class="scale-tag">LOG</small></label>
                 <div class="num-wrap">
                   <input type="number" id="apogeeAlt" min="80" max="400000" step="1" value="418" />
                   <span>km</span>
@@ -313,7 +470,7 @@
             </div>
 
             <div class="anchor-chips" aria-label="典型轨道高度快捷锚点">
-              <span class="anchor-hint">圆轨锚点：</span>
+              <span class="anchor-hint">圆轨锚点</span>
               <button type="button" class="chip-btn" data-alt-snap="400">LEO 400</button>
               <button type="button" class="chip-btn" data-alt-snap="705">SSO 705</button>
               <button type="button" class="chip-btn" data-alt-snap="20180">MEO 20180</button>
@@ -325,7 +482,7 @@
           <div id="kepInputsGroup" class="input-group-stack hidden" role="tabpanel" aria-labelledby="modeKepBtn">
             <div class="field">
               <div class="field-top">
-                <label for="semiMajorAxis">半长轴 a <small class="scale-tag">对数刻度</small></label>
+                <label for="semiMajorAxis">半长轴 a <small class="scale-tag">LOG</small></label>
                 <div class="num-wrap">
                   <input type="number" id="semiMajorAxis" min="6460" max="406000" step="1" value="6791.1" />
                   <span>km</span>
@@ -391,7 +548,7 @@
 
             <div class="field">
               <div class="field-top">
-                <label for="trueAnomaly">真近点角 ν（当前位置）</label>
+                <label for="trueAnomaly">真近点角 ν</label>
                 <div class="num-wrap">
                   <input type="number" id="trueAnomaly" min="0" max="360" step="0.1" value="25" />
                   <span>°</span>
@@ -412,19 +569,21 @@
               <button
                 type="button"
                 id="toggleStationMasterBtn"
-                class="btn-small active"
+                class="btn-small active btn-icon-label"
                 aria-pressed="true"
-                title="一键开启或彻底关闭全部 3D/2D 地面测控站显示与过境计算（纯轨道净空视图）"
+                title="一键开启或彻底关闭全部 3D/2D 地面测控站显示与过境计算（纯轨道净空模式）"
               >
-                📡 测站开启
+                <i id="stationMasterLed" class="led led-ok" aria-hidden="true"></i>
+                <span id="stationMasterLabel">测站开启</span>
               </button>
               <button
                 type="button"
                 id="pickMapStationBtn"
-                class="btn-small"
-                title="开启后点击右侧 2D 地图任意坐标即可放置自定义地面站（或按住 Alt 点击地图）"
+                class="btn-small btn-icon-label"
+                title="开启后点击 2D 雷达地图任意坐标放置自定义地面站（或按住 Alt 点击地图）"
               >
-                📍 图上选站
+                <svg class="ico"><use href="#i-crosshair"></use></svg>
+                <span id="pickMapStationLabel">图上选站</span>
               </button>
             </div>
           </div>
@@ -436,12 +595,15 @@
 
           <div id="stationControlsBody" class="input-group-stack">
             <div class="field">
-              <label for="stationSelect">当前测控地面站（点击 2D 地图台站圆点可直接切换）</label>
+              <label for="stationSelect">主测控地面站（点击地图台站标点可直接切换）</label>
               <select id="stationSelect" class="select-full"></select>
             </div>
 
             <details id="customStationDetails" class="custom-station-box">
-              <summary>⚙ 自定义测控站精确经纬度编辑 / 保存新站</summary>
+              <summary>
+                <svg class="ico"><use href="#i-sliders"></use></svg>
+                <span>自定义测站精确坐标编辑 / 新增保存</span>
+              </summary>
               <div class="custom-station-form">
                 <div class="field-top">
                   <label for="customStName">自定义站名</label>
@@ -471,18 +633,20 @@
                   </div>
                 </div>
                 <div class="field-top">
-                  <label for="customStAlt">测站海拔高程</label>
+                  <label for="customStAlt">海拔高程</label>
                   <div class="num-wrap">
                     <input type="number" id="customStAlt" min="0" max="10" step="0.01" value="0.02" />
                     <span>km</span>
                   </div>
                 </div>
                 <div class="inline-row">
-                  <button type="button" id="saveCustomStationBtn" class="btn-small active" style="flex:1;">
-                    💾 保存并启用该测站
+                  <button type="button" id="saveCustomStationBtn" class="btn-small active btn-icon-label" style="flex:1;justify-content:center;">
+                    <svg class="ico"><use href="#i-save"></use></svg>
+                    <span>保存并启用</span>
                   </button>
-                  <button type="button" id="deleteCustomStationBtn" class="btn-small btn-danger hidden">
-                    🗑 删除
+                  <button type="button" id="deleteCustomStationBtn" class="btn-small btn-danger btn-icon-label hidden">
+                    <svg class="ico"><use href="#i-trash"></use></svg>
+                    <span>删除</span>
                   </button>
                 </div>
               </div>
@@ -503,7 +667,7 @@
 
             <div class="field">
               <div class="field-top">
-                <label for="rfBandSelect">射频信道多普勒与路径损耗</label>
+                <label for="rfBandSelect">射频信道多普勒与链路损耗</label>
                 <select id="rfBandSelect" class="select-small">
                   <option value="437">UHF 437 MHz</option>
                   <option value="2250" selected>S 频段 2.25 GHz</option>
@@ -533,7 +697,7 @@
             <h2>多星同屏追踪与星间链路 (ISL)</h2>
             <button type="button" id="clearMultiSatBtn" class="btn-small">清空副星</button>
           </div>
-          <p class="hint">勾选最多 4 颗在轨副星与当前主星同屏 SGP4 递推，实时解算三维相对距离与地球遮挡星间视线：</p>
+          <p class="hint">勾选最多 6 颗在轨副星同屏 SGP4 递推，实时解算三维斜距与地球遮挡视通：</p>
           <div id="multiSatList" class="multi-sat-grid"></div>
           <div id="islReadoutBox" class="isl-readout hidden" role="status" aria-live="polite"></div>
         </section>
@@ -547,16 +711,16 @@
             <select id="walkerSelect" class="select-full"></select>
           </div>
           <p class="preset-desc">
-            星座叠加模式下，3D 地球与 2D 地图将实时渲染全部轨道面卫星，并统计当前地面站的瞬时可见重数覆盖。
+            星座叠加模式下，3D 地球与 2D 雷达将实时渲染全部轨道面卫星，并统计地面站瞬时可见重数。
           </p>
         </section>
       </div>
 
-      <!-- WORKBENCH PANE 3: MANEUVER (IMPULSIVE + EDELBAUM ELECTRIC) & ATMOSPHERIC DRAG -->
+      <!-- WORKBENCH PANE 3: MANEUVER & ATMOSPHERIC DRAG -->
       <div id="wbPaneManeuver" class="wb-pane hidden">
         <section class="panel-section">
           <div class="section-header">
-            <h2>异面变轨与推进系统预算</h2>
+            <h2>异面变轨与推进预算</h2>
             <button type="button" id="matchIncBtn" class="btn-small" title="将目标倾角同步为当前轨道倾角（共面变轨）">
               设为共面
             </button>
@@ -564,7 +728,7 @@
 
           <div class="field">
             <div class="field-top">
-              <label for="targetAlt">目标圆轨道高度 h<sub>target</sub> <small class="scale-tag">对数刻度</small></label>
+              <label for="targetAlt">目标圆轨高度 h<sub>target</sub> <small class="scale-tag">LOG</small></label>
               <div class="num-wrap">
                 <input type="number" id="targetAlt" min="100" max="400000" step="10" value="35786" />
                 <span>km</span>
@@ -599,8 +763,8 @@
               <option value="315" selected>双组元远地点液体机 (Isp = 315 s · 双脉冲霍曼)</option>
               <option value="350">液氧煤油/甲烷上面级 (Isp = 350 s · 双脉冲霍曼)</option>
               <option value="445">液氢液氧高能上面级 (Isp = 445 s · 双脉冲霍曼)</option>
-              <option value="1650">霍尔电推进系统 (Isp = 1650 s · Edelbaum 小推力螺旋)</option>
-              <option value="3200">离子电推进系统 (Isp = 3200 s · Edelbaum 小推力螺旋)</option>
+              <option value="1650">霍尔电推进系统 (Isp = 1650 s · Edelbaum 三维螺旋)</option>
+              <option value="3200">离子电推进系统 (Isp = 3200 s · Edelbaum 三维螺旋)</option>
             </select>
           </div>
 
@@ -613,7 +777,7 @@
               </div>
             </div>
             <div class="field-top">
-              <label for="thrustMN">电推力器额定推力 F</label>
+              <label for="thrustMN">电推额定推力 F</label>
               <div class="num-wrap">
                 <input type="number" id="thrustMN" min="5" max="10000" step="10" value="200" />
                 <span>mN</span>
@@ -621,54 +785,70 @@
             </div>
           </div>
 
+          <!-- SpaceX-style Propellant Wet/Dry Mass Tank Micro-Gauge -->
+          <div class="micro-gauge-box">
+            <div class="micro-gauge-head">
+              <span>推进剂工质质量占比预算</span>
+              <strong id="propellantTankLabel">—</strong>
+            </div>
+            <div class="tank-track" role="img" aria-label="干重与变轨推进剂消耗比例条">
+              <div id="propellantTankFill" class="tank-fill" style="width: 18%"></div>
+            </div>
+          </div>
+
           <label class="checkbox-row" for="showTransferToggle">
             <input type="checkbox" id="showTransferToggle" checked />
-            <span>在 3D 视图同屏渲染转移轨道与目标圆轨</span>
+            <span>在 3D 视图同屏渲染转移轨迹与目标圆轨</span>
           </label>
 
-          <button type="button" id="edgeVerifyBtn" class="btn-edge">
-            ⚡ 调用 Cloudflare Edge API 校核计算
+          <button type="button" id="edgeVerifyBtn" class="btn-edge btn-icon-label">
+            <svg class="ico"><use href="#i-bolt"></use></svg>
+            <span>调用 Cloudflare Edge API 校核</span>
           </button>
           <div id="edgeVerifyOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
         </section>
 
         <section class="panel-section">
           <div class="section-header">
-            <h2>高层大气阻力与轨道寿命估算</h2>
+            <h2>高层大气阻力与轨道寿命</h2>
           </div>
           <dl class="kv-list" id="dragSummaryList"></dl>
         </section>
       </div>
     </aside>
 
-    <!-- Main Visualizer & Telemetry Stage -->
+    <!-- Main Spatial Viewport & Floating HUD Stage -->
     <section class="main-stage">
       <div class="viz-grid">
-        <div id="vizCard3d" class="panel viz-card">
-          <div class="viz-header">
-            <div>
-              <h2 id="title3dFrame">三维地心惯性系轨道视图 (ECI 3D)</h2>
-              <span id="hint3dFrame" class="hint">拖拽旋转 · 滚轮缩放 · 支持切换 ECEF 地固系与星载跟随视角</span>
+        <!-- Primary 3D Space Viewport (Full-Screen Unbounded in HUD Mode) -->
+        <div id="vizCard3d" class="panel viz-card viz-card-3d">
+          <div class="viz-header viz-header-3d">
+            <div class="viz-title-block">
+              <h2 id="title3dFrame">三维地心惯性系轨道视图 · ECI 3D</h2>
+              <span id="hint3dFrame" class="hint">拖拽旋转 · 滚轮缩放 · 悬停拾取空间目标</span>
             </div>
             <div class="sim-controls">
               <div class="segmented" role="tablist" aria-label="三维渲染引擎切换">
-                <button type="button" id="renderWebglBtn" class="seg-btn active">WebGL 地球</button>
+                <button type="button" id="renderWebglBtn" class="seg-btn active">WebGL 光学地球</button>
                 <button type="button" id="renderCanvasBtn" class="seg-btn">矢量投影</button>
               </div>
               <select
                 id="cameraFrameSelect"
                 class="select-small"
                 aria-label="三维相机参考坐标系切换"
-                title="ECI 惯性系 / ECEF 地固系（观察静止轨道定点与北斗8字轨迹） / 星载跟随视角"
+                title="ECI 惯性系 / ECEF 地固系（观察静止轨道定点与北斗8字轨迹） / 星载伴飞视角"
               >
                 <option value="eci" selected>参考系: ECI 惯性</option>
                 <option value="ecef">参考系: ECEF 地固</option>
-                <option value="chase">🛰 星载跟随视角</option>
+                <option value="chase">视角: 星载伴飞</option>
               </select>
-              <button type="button" id="playPauseBtn" class="btn-small active">⏸ 暂停</button>
+              <button type="button" id="playPauseBtn" class="btn-small active btn-icon-label">
+                <svg class="ico" id="playPauseIcon"><use href="#i-pause"></use></svg>
+                <span id="playPauseLabel">暂停</span>
+              </button>
               <label class="speed-label" for="timeWarpSelect">倍速</label>
               <select id="timeWarpSelect" class="select-small">
-                <option value="auto" selected>智能 (25s/圈)</option>
+                <option value="auto" selected>智能 25s/圈</option>
                 <option value="1">1× 实时</option>
                 <option value="60">60×</option>
                 <option value="300">300×</option>
@@ -676,28 +856,34 @@
                 <option value="3600">3600×</option>
               </select>
               <button type="button" id="resetCamBtn" class="btn-small">视角复位</button>
-              <button type="button" id="fullscreen3dBtn" class="btn-small" title="全屏展开三维轨道座舱">⛶ 全屏</button>
+              <button type="button" id="fullscreen3dBtn" class="btn-small btn-icon-label" title="全屏展开三维轨道座舱">
+                <svg class="ico"><use href="#i-expand"></use></svg>
+                <span id="fullscreen3dLabel">全屏</span>
+              </button>
             </div>
           </div>
-          <div class="canvas-wrap">
+
+          <div class="canvas-wrap canvas-wrap-3d">
             <canvas
               id="orbitWebglCanvas"
-              width="720"
-              height="440"
+              width="960"
+              height="600"
               role="img"
-              aria-label="Three.js WebGL 真实地球日夜灯光与三维卫星轨道可视化画布"
+              aria-label="Three.js WebGL 真实云层大气地球与三维卫星轨道画布"
             ></canvas>
             <canvas
               id="orbit3dCanvas"
               class="hidden"
-              width="720"
-              height="440"
+              width="960"
+              height="600"
               tabindex="0"
               role="img"
               aria-label="二维矢量投影三维地心惯性系轨道画布"
             ></canvas>
-            <div id="hud3dOverlay" class="canvas-hud">仿真时钟 +0m 00s</div>
-            <div class="canvas-legend canvas-legend-split">
+            <div id="hud3dOverlay" class="canvas-hud">T+00m 00s</div>
+            <div id="hud3dPickTooltip" class="map-tooltip hud-pick-tooltip hidden" role="tooltip"></div>
+
+            <div class="canvas-legend canvas-legend-split canvas-legend-3d">
               <div class="legend-items">
                 <span><i class="dot dot-perigee"></i>近地点 P</span>
                 <span><i class="dot dot-apogee"></i>远地点 A</span>
@@ -708,19 +894,24 @@
                 <button type="button" id="toggleTrailBtn" class="chip-btn active" title="开启/关闭航天器发光运动尾迹带">运动尾迹</button>
                 <button type="button" id="toggleUmbraBtn" class="chip-btn active" title="开启/关闭地球反日向三维圆锥本影区">地球本影锥</button>
                 <button type="button" id="toggleStationConeBtn" class="chip-btn active" title="开启/关闭地面测控站最低通信仰角三维视场锥">测站视场锥</button>
-                <button type="button" id="toggleGizmosBtn" class="chip-btn" title="一键显示春分点 ♈ 与轨道六根数 Ω/i/ω/ν 三维教学几何弧">六根数几何弧</button>
+                <button type="button" id="toggleGizmosBtn" class="chip-btn" title="显示春分点 ♈ 与轨道六根数 Ω/i/ω/ν 三维几何弧">六根数几何</button>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="panel viz-card">
-          <div class="viz-header">
-            <div>
-              <h2>WGS-84 星下点轨迹、晨昏线与测站覆盖图</h2>
-              <span id="mapHintText" class="hint">离屏加速底图 · 悬停拾取星下点 · 点击台站切换（Alt+点击或点「图上选站」自选坐标）</span>
+        <!-- Secondary 2D WGS-84 Ground Track (PiP Tactical Minimap in HUD Mode) -->
+        <div id="vizCard2d" class="panel panel-reticle viz-card viz-card-2d">
+          <div class="viz-header viz-header-2d">
+            <div class="viz-title-block">
+              <h2>WGS-84 星下点与测站态势图</h2>
+              <span id="mapHintText" class="hint">悬停拾取轨迹 · 点击台站切换 · Alt+点击自选坐标</span>
             </div>
-            <div id="subSatReadout" class="subsat-pill">Lat 0.00° · Lon 0.00°</div>
+            <div class="inline-row">
+              <div id="subSatReadout" class="subsat-pill">0.00°N · 0.00°E</div>
+              <button type="button" id="pipSizeBtn" class="btn-small pip-only-btn" title="放大或还原画中画雷达地图尺寸">放大</button>
+              <button type="button" id="pipCollapseBtn" class="btn-small pip-only-btn" title="折叠或展开二维星下点地图">收起</button>
+            </div>
           </div>
           <div id="groundTrackWrap" class="canvas-wrap canvas-wrap-interactive">
             <canvas
@@ -733,191 +924,238 @@
             <div id="groundTrackTooltip" class="map-tooltip hidden" role="tooltip"></div>
             <div class="canvas-legend canvas-legend-split">
               <div class="legend-items">
-                <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
-                <span><i class="dot dot-footprint"></i>有效通信圈 (≥ε<sub>min</sub>)</span>
-                <span><i class="dot dot-station"></i>地面测控站</span>
-                <span><i class="dot dot-night"></i>夜半球晨昏线</span>
+                <span><i class="dot dot-track"></i>轨迹 2.2T</span>
+                <span><i class="dot dot-footprint"></i>通信圈</span>
+                <span><i class="dot dot-station"></i>测控站</span>
               </div>
               <div class="layer-pills" aria-label="二维地图图层开关">
-                <button
-                  type="button"
-                  id="toggleStationQuickBtn"
-                  class="chip-btn active"
-                  title="一键开启/关闭全部 3D 与 2D 地面测控站（切换纯轨道净空模式）"
-                >
-                  地面测站
-                </button>
-                <button
-                  type="button"
-                  id="toggleFootprintBtn"
-                  class="chip-btn active"
-                  title="开启/关闭卫星星下点通信覆盖圆包络"
-                >
-                  覆盖足迹圈
-                </button>
-                <button
-                  type="button"
-                  id="toggleSwathBtn"
-                  class="chip-btn"
-                  title="沿星下点轨迹渲染传感器/遥感有效刈幅覆盖走廊带"
-                >
-                  刈幅走廊
-                </button>
+                <button type="button" id="toggleStationQuickBtn" class="chip-btn active" title="一键开启/关闭全部 3D 与 2D 地面测控站">地面测站</button>
+                <button type="button" id="toggleFootprintBtn" class="chip-btn active" title="开启/关闭卫星星下点通信覆盖圆">足迹圈</button>
+                <button type="button" id="toggleSwathBtn" class="chip-btn" title="沿星下点轨迹渲染传感器有效刈幅覆盖走廊">刈幅带</button>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Interactive Mission Timeline Scrubber & Arbitrary Epoch Time-Machine -->
-      <div id="timelineBar" class="panel timeline-bar" role="region" aria-label="仿真时间轴推演与任意历元跳转控制条">
-        <div class="timeline-transport">
-          <button type="button" id="stepBack15Btn" class="btn-small" title="向过去回退 15 分钟">⏮ -15m</button>
-          <button type="button" id="resetTimelineBtn" class="btn-small" title="回到当前历元原点 (T+0)">📍 历元原点</button>
-          <button type="button" id="stepFwd15Btn" class="btn-small" title="向未来快进 15 分钟">+15m ⏭</button>
-          <button type="button" id="jumpNextPassBtn" class="btn-small active" title="一键跳转至下一次地面站过境峰值时刻 (TCA)">
-            🎯 跳至下次过境
-          </button>
-        </div>
-
-        <div class="timeline-scrubber-wrap">
-          <span id="timelineOffsetReadout" class="timeline-offset">T+00m 00s</span>
-          <input
-            type="range"
-            id="timelineScrubber"
-            min="-1"
-            max="3"
-            step="0.002"
-            value="0"
-            aria-label="以轨道周期为单位前后拖拽推演仿真时刻"
-          />
-          <span class="timeline-range-hint">-1T … +3T</span>
-        </div>
-
-        <div class="timeline-epoch-picker">
-          <label for="epochPickerInput" id="epochPickerLabel" class="speed-label">历元 (UTC)</label>
-          <input type="datetime-local" id="epochPickerInput" class="epoch-input" step="1" />
-          <button type="button" id="applyEpochBtn" class="btn-small">跳转历元</button>
-        </div>
-      </div>
-
-      <!-- Primary KPI Telemetry Strip -->
-      <div class="kpi-strip">
-        <div class="kpi-card">
-          <span class="kpi-label">轨道周期 T</span>
-          <strong id="kpiPeriod" class="kpi-value">—</strong>
-          <span id="kpiPeriodSub" class="kpi-sub">—</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">瞬时速度 v(ν)</span>
-          <strong id="kpiSpeed" class="kpi-value">—</strong>
-          <span id="kpiSpeedSub" class="kpi-sub">—</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">WGS-84 椭球高度 h</span>
-          <strong id="kpiAlt" class="kpi-value">—</strong>
-          <span id="kpiAltSub" class="kpi-sub">—</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">半长轴 a / 偏心率 e</span>
-          <strong id="kpiAe" class="kpi-value">—</strong>
-          <span id="kpiAeSub" class="kpi-sub">—</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">J₂ 升交点进动率 Ω̇</span>
-          <strong id="kpiRaanDot" class="kpi-value">—</strong>
-          <span id="kpiRaanDotSub" class="kpi-sub">—</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">有效通信覆盖半径</span>
-          <strong id="kpiSwath" class="kpi-value">—</strong>
-          <span id="kpiSwathSub" class="kpi-sub">—</span>
-        </div>
-      </div>
-
-      <!-- Mission Analysis Row -->
-      <div class="analysis-grid">
-        <div class="panel analysis-card">
-          <div class="viz-header">
-            <div>
-              <h3>单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
-              <span class="hint">青蓝线为高度 (km) · 琥珀线为速度 (km/s) · 靛蓝阴影为本影食区</span>
+      <!-- Bottom SpaceX Telemetry Strip & Slide-Up Mission Analysis Dock -->
+      <div id="bottomHudDock" class="bottom-hud-dock">
+        <div class="dock-top-strip panel panel-reticle">
+          <!-- Interactive Mission Timeline Scrubber -->
+          <div id="timelineBar" class="timeline-bar" role="region" aria-label="仿真时间轴推演与任意历元跳转控制条">
+            <div class="timeline-transport">
+              <button type="button" id="stepBack15Btn" class="btn-small btn-icon-label" title="向过去回退 15 分钟">
+                <svg class="ico"><use href="#i-step-back"></use></svg>
+                <span>15m</span>
+              </button>
+              <button type="button" id="resetTimelineBtn" class="btn-small" title="回到当前历元原点 (T+0)">历元原点</button>
+              <button type="button" id="stepFwd15Btn" class="btn-small btn-icon-label" title="向未来快进 15 分钟">
+                <span>15m</span>
+                <svg class="ico"><use href="#i-step-fwd"></use></svg>
+              </button>
+              <button type="button" id="jumpNextPassBtn" class="btn-small active btn-icon-label" title="一键跳转至下一次地面站过境峰值时刻 (TCA)">
+                <svg class="ico"><use href="#i-crosshair"></use></svg>
+                <span>下次过境 TCA</span>
+              </button>
             </div>
-            <span id="profileSummaryPill" class="subsat-pill">真实地影 0.0 min/圈</span>
-          </div>
-          <div class="profile-canvas-wrap">
-            <canvas
-              id="orbitProfileCanvas"
-              width="680"
-              height="200"
-              role="img"
-              aria-label="单轨道周期内卫星高度与飞行速度随时间变化曲线图"
-            ></canvas>
-            <div id="profileTooltip" class="map-tooltip hidden" role="tooltip"></div>
-          </div>
-        </div>
 
-        <div class="panel analysis-card">
-          <div class="viz-header">
-            <div>
-              <h3>未来 24h 地面测控过境预报与极坐标天顶雷达图</h3>
-              <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角门限 ≥ 10° · 点击任意弧段一键跳转时刻</span>
+            <div class="timeline-scrubber-wrap">
+              <span id="timelineOffsetReadout" class="timeline-offset">T+00m 00s</span>
+              <input
+                type="range"
+                id="timelineScrubber"
+                min="-1"
+                max="3"
+                step="0.002"
+                value="0"
+                aria-label="以轨道周期为单位前后拖拽推演仿真时刻"
+              />
+              <span class="timeline-range-hint">-1T … +3T</span>
             </div>
-            <button type="button" id="refreshPassesBtn" class="btn-small">🔄 刷新预报</button>
+
+            <div class="timeline-epoch-picker">
+              <label for="epochPickerInput" id="epochPickerLabel" class="speed-label">历元 (UTC)</label>
+              <input type="datetime-local" id="epochPickerInput" class="epoch-input" step="1" />
+              <button type="button" id="applyEpochBtn" class="btn-small">跳转</button>
+              <button
+                type="button"
+                id="toggleAnalysisDrawerBtn"
+                class="btn-small active dock-drawer-btn"
+                aria-expanded="false"
+                title="展开或收起单圈演化剖面、24h 过境天顶雷达与状态矢量详表"
+              >
+                <span id="analysisDrawerLabel">▲ 展开分析舱</span>
+              </button>
+            </div>
           </div>
-          <div class="pass-sky-split">
-            <div class="pass-table-wrap">
-              <table class="pass-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th id="passColAos">入境 AOS (UTC)</th>
-                    <th>峰值仰角 TCA</th>
-                    <th id="passColLos">出境 LOS (UTC)</th>
-                    <th>时长 / 观测条件</th>
-                  </tr>
-                </thead>
-                <tbody id="passTableBody"></tbody>
-              </table>
+
+          <!-- SpaceX Flight Telemetry KPI Strip (with Dual Arc Gauges) -->
+          <div class="kpi-strip">
+            <div class="kpi-card kpi-card-gauge">
+              <svg class="arc-gauge" viewBox="0 0 56 56" aria-hidden="true">
+                <circle class="arc-bg" cx="28" cy="28" r="22" stroke-dasharray="104 140" stroke-dashoffset="0" transform="rotate(142 28 28)" />
+                <circle id="speedArcBar" class="arc-fg arc-cyan" cx="28" cy="28" r="22" stroke-dasharray="60 140" stroke-dashoffset="0" transform="rotate(142 28 28)" />
+              </svg>
+              <div class="kpi-body">
+                <span class="kpi-label">VELOCITY · 瞬时速度</span>
+                <strong id="kpiSpeed" class="kpi-value">—</strong>
+                <span id="kpiSpeedSub" class="kpi-sub">—</span>
+              </div>
             </div>
-            <div class="skyplot-panel">
-              <canvas
-                id="skyplotCanvas"
-                width="196"
-                height="196"
-                role="img"
-                aria-label="地面站极坐标方位角与俯仰角过境天顶雷达图"
-              ></canvas>
-              <span id="skyplotCaption" class="skyplot-caption">天顶极坐标 Az-El 轨迹</span>
+
+            <div class="kpi-card kpi-card-gauge">
+              <svg class="arc-gauge" viewBox="0 0 56 56" aria-hidden="true">
+                <circle class="arc-bg" cx="28" cy="28" r="22" stroke-dasharray="104 140" stroke-dashoffset="0" transform="rotate(142 28 28)" />
+                <circle id="altArcBar" class="arc-fg arc-emerald" cx="28" cy="28" r="22" stroke-dasharray="45 140" stroke-dashoffset="0" transform="rotate(142 28 28)" />
+              </svg>
+              <div class="kpi-body">
+                <span class="kpi-label">ALTITUDE · 椭球高度</span>
+                <strong id="kpiAlt" class="kpi-value">—</strong>
+                <span id="kpiAltSub" class="kpi-sub">—</span>
+              </div>
+            </div>
+
+            <div class="kpi-card">
+              <span class="kpi-label">PERIOD · 轨道周期</span>
+              <strong id="kpiPeriod" class="kpi-value">—</strong>
+              <span id="kpiPeriodSub" class="kpi-sub">—</span>
+            </div>
+
+            <div class="kpi-card">
+              <span class="kpi-label">ORBIT SHAPE · 半长轴 / e</span>
+              <strong id="kpiAe" class="kpi-value">—</strong>
+              <span id="kpiAeSub" class="kpi-sub">—</span>
+            </div>
+
+            <div class="kpi-card">
+              <span class="kpi-label">J₂ PRECESSION · 升交点进动</span>
+              <strong id="kpiRaanDot" class="kpi-value">—</strong>
+              <span id="kpiRaanDotSub" class="kpi-sub">—</span>
+            </div>
+
+            <div class="kpi-card">
+              <span class="kpi-label">FOOTPRINT · 有效覆盖半径</span>
+              <strong id="kpiSwath" class="kpi-value">—</strong>
+              <span id="kpiSwathSub" class="kpi-sub">—</span>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- Detailed Physics & State Tables -->
-      <div class="details-grid">
-        <div class="panel detail-card">
-          <h3>动力学、地影与大气衰减参数</h3>
-          <dl class="kv-list" id="dynamicsList"></dl>
-        </div>
+        <!-- Slide-Up Deep Telemetry & Pass Radar Drawer -->
+        <div id="analysisDrawerBody" class="analysis-drawer-body hud-collapsed">
+          <div class="analysis-grid">
+            <div class="panel analysis-card">
+              <div class="viz-header">
+                <div>
+                  <h3>单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
+                  <span class="hint">悬停曲线可在 3D 轨道与 2D 地图同步投射全息位置光标</span>
+                </div>
+                <span id="profileSummaryPill" class="subsat-pill">本影 0.0 min/圈</span>
+              </div>
+              <div class="profile-canvas-wrap">
+                <canvas
+                  id="orbitProfileCanvas"
+                  width="680"
+                  height="200"
+                  role="img"
+                  aria-label="单轨道周期内卫星高度与飞行速度随时间变化曲线图"
+                ></canvas>
+                <div id="profileTooltip" class="map-tooltip hidden" role="tooltip"></div>
+              </div>
+              <!-- Orbital Sunlight vs Eclipse Phase Bar -->
+              <div class="phase-strip-wrap">
+                <span class="phase-caption">单圈光照/本影占比</span>
+                <div class="phase-bar-track">
+                  <div id="eclipseSunBar" class="phase-sun" style="width: 68%"></div>
+                  <div id="eclipseShadowBar" class="phase-umbra" style="width: 32%"></div>
+                </div>
+                <span id="eclipseRatioText" class="phase-caption">68% 阳照</span>
+              </div>
+            </div>
 
-        <div class="panel detail-card">
-          <h3>地心惯性系与大地坐标 (WGS-84)</h3>
-          <dl class="kv-list" id="stateVectorList"></dl>
-        </div>
+            <div class="panel analysis-card">
+              <div class="viz-header">
+                <div>
+                  <h3>未来 24h 测控过境预报与极坐标天顶雷达图</h3>
+                  <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角 ≥ 10° · 点击行跳转 TCA</span>
+                </div>
+                <button type="button" id="refreshPassesBtn" class="btn-small btn-icon-label">
+                  <svg class="ico"><use href="#i-sync"></use></svg>
+                  <span>刷新</span>
+                </button>
+              </div>
+              <div class="pass-sky-split">
+                <div class="pass-table-wrap">
+                  <table class="pass-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th id="passColAos">入境 AOS (UTC)</th>
+                        <th>峰值仰角 TCA</th>
+                        <th id="passColLos">出境 LOS (UTC)</th>
+                        <th>时长 / 光学可见</th>
+                      </tr>
+                    </thead>
+                    <tbody id="passTableBody"></tbody>
+                  </table>
+                </div>
+                <div class="skyplot-panel">
+                  <canvas
+                    id="skyplotCanvas"
+                    width="196"
+                    height="196"
+                    role="img"
+                    aria-label="地面站极坐标方位角与俯仰角过境天顶雷达图"
+                  ></canvas>
+                  <span id="skyplotCaption" class="skyplot-caption">天顶极坐标 Az-El 轨迹</span>
+                </div>
+              </div>
+            </div>
+          </div>
 
-        <div class="panel detail-card">
-          <h3>J₂ 摄动、脉冲/电推变轨与推进剂预算</h3>
-          <dl class="kv-list" id="perturbationHohmannList"></dl>
+          <div class="details-grid">
+            <div class="panel detail-card">
+              <h3>ORBITAL DYNAMICS · 动力学与衰减</h3>
+              <dl class="kv-list" id="dynamicsList"></dl>
+            </div>
+
+            <div class="panel detail-card">
+              <h3>STATE VECTOR · 惯性系与 WGS-84</h3>
+              <dl class="kv-list" id="stateVectorList"></dl>
+            </div>
+
+            <div class="panel detail-card">
+              <h3>MANEUVER BUDGET · 摄动与变轨预算</h3>
+              <dl class="kv-list" id="perturbationHohmannList"></dl>
+            </div>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    <span>基准常数：μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 (WGS-84) · J₂ = 1.08262668×10⁻³</span>
-    <span>Earth Orbit Lab v4.0 · GitHub 关联 Cloudflare 全球边缘自动构建发布</span>
+    <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 · J₂ = 1.08262668×10⁻³</span>
+    <span>EARTH ORBIT LAB v5.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
   </footer>
+
+  <!-- Ctrl+K Mission Command Palette Modal -->
+  <div id="cmdPaletteModal" class="cmd-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="快捷指令与全局卫星搜索面板">
+    <div class="cmd-modal panel panel-reticle">
+      <div class="cmd-input-row">
+        <svg class="ico cmd-search-ico"><use href="#i-cmd"></use></svg>
+        <input
+          type="text"
+          id="cmdPaletteInput"
+          class="cmd-input"
+          placeholder="输入指令或搜卫星：如 ECEF、关闭测站、白底、天和、ISS、北斗、导出 SVG…"
+          autocomplete="off"
+        />
+        <kbd class="cmd-esc">ESC</kbd>
+      </div>
+      <div id="cmdPaletteList" class="cmd-list" role="listbox"></div>
+    </div>
+  </div>
 
   <script type="module" src="/dist/app.js"></script>
 </body>

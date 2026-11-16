@@ -1,5 +1,14 @@
-const CACHE_NAME = "earth-orbit-lab-v4";
-const CORE_SHELL = ["/", "/index.html", "/styles.css", "/dist/app.js", "/favicon.svg", "/manifest.webmanifest"];
+const CACHE_NAME = "earth-orbit-lab-v5";
+const CORE_SHELL = [
+  "/",
+  "/index.html",
+  "/styles.css",
+  "/dist/app.js",
+  "/fonts/space-grotesk-latin.woff2",
+  "/fonts/jetbrains-mono-latin.woff2",
+  "/favicon.svg",
+  "/manifest.webmanifest"
+];
 
 self.addEventListener("install", event => {
   event.waitUntil(
