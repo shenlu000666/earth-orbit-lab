@@ -26,9 +26,9 @@
   --bg-canvas: radial-gradient(circle at 50% 50%, #071126 0%, #02040a 85%);
   --bg-legend: rgba(4, 8, 16, 0.84);
   --bg-dropdown: rgba(7, 13, 25, 0.96);
-  --grid-line: rgba(148, 163, 184, 0.028);
-  --border: rgba(148, 163, 184, 0.15);
-  --border-subtle: rgba(148, 163, 184, 0.09);
+  --grid-line: rgba(148, 163, 184, 0.024);
+  --border: rgba(148, 163, 184, 0.13);
+  --border-subtle: rgba(148, 163, 184, 0.08);
   --border-bright: rgba(56, 189, 248, 0.46);
   --reticle-corner: rgba(125, 211, 252, 0.52);
   --text-heading: #f8fafc;
@@ -52,7 +52,7 @@
   --bg-panel: rgba(255, 255, 255, 0.96);
   --bg-card: #f8fafc;
   --bg-input: #ffffff;
-  --bg-canvas: radial-gradient(circle at center, #eef5fc 0%, #e2ecf7 100%);
+  --bg-canvas: radial-gradient(circle at 50% 45%, #f6faff 0%, #e6f0fa 68%, #dae8f6 100%);
   --bg-legend: rgba(248, 250, 252, 0.95);
   --bg-dropdown: #ffffff;
   --grid-line: rgba(15, 23, 42, 0.032);
@@ -564,41 +564,59 @@ body {
     aspect-ratio: auto;
   }
 
-  /* Floating Top-Center Camera & Simulation Control Bar */
+  /* Compact SpaceX-Style Floating Top Camera Capsule (Zero Corridor Collision!) */
   body[data-layout="hud"] .viz-header-3d {
     position: fixed;
     top: 56px;
-    left: 50%;
+    left: calc(50vw - 10px);
     transform: translateX(-50%);
     z-index: 22;
-    padding: 5px 10px;
+    width: max-content;
+    max-width: calc(100vw - 812px);
+    padding: 4px 8px;
     border-radius: 7px;
-    background: var(--bg-panel);
+    background-color: var(--bg-panel);
     border: 1px solid var(--border);
     backdrop-filter: blur(16px);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-    gap: 12px;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.38);
+    gap: 6px;
     align-items: center;
-    flex-wrap: nowrap;
+    justify-content: center;
+    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.24s ease;
   }
 
-  body[data-layout="hud"] .viz-header-3d .viz-title-block .hint {
+  body[data-layout="hud"].left-collapsed .viz-header-3d {
+    left: calc(50vw - 190px);
+    max-width: calc(100vw - 444px);
+  }
+
+  body[data-layout="hud"].pip-wide .viz-header-3d {
+    left: calc(50vw - 108px);
+    max-width: calc(100vw - 1010px);
+  }
+
+  body[data-layout="hud"].left-collapsed.pip-wide .viz-header-3d {
+    left: calc(50vw - 288px);
+    max-width: calc(100vw - 642px);
+  }
+
+  body[data-layout="hud"] .viz-header-3d .viz-title-block,
+  body[data-layout="hud"] .viz-header-3d .speed-label,
+  body[data-layout="hud"] .viz-header-3d #fullscreen3dBtn {
     display: none;
   }
 
-  body[data-layout="hud"] .viz-header-3d h2 {
-    font-size: 0.78rem;
-    white-space: nowrap;
-  }
-
   body[data-layout="hud"] #hud3dOverlay {
-    top: 60px;
+    position: fixed;
+    top: auto;
+    bottom: 184px;
     left: 374px;
-    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 20;
+    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
   }
 
   body[data-layout="hud"].left-collapsed #hud3dOverlay {
-    left: 42px;
+    left: 16px;
   }
 
   body[data-layout="hud"] .canvas-legend-3d {
@@ -609,11 +627,17 @@ body {
     border-radius: 6px;
     border: 1px solid var(--border);
     padding: 4px 10px;
-    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
   }
 
   body[data-layout="hud"].left-collapsed .canvas-legend-3d {
-    left: 42px;
+    left: 16px;
+  }
+
+  body[data-layout="hud"].analysis-open #hud3dOverlay,
+  body[data-layout="hud"].analysis-open .canvas-legend-3d {
+    opacity: 0;
+    pointer-events: none;
   }
 
   /* Floating Left Tactical Console + Slide-Out Drawer Handle */

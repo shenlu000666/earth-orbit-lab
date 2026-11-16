@@ -5,21 +5,34 @@ import { EARTH, DEG2RAD, keplerianToECI, geodeticToECEF } from "./orbit-engine.j
 
 const R_EQ = EARTH.R_EQ;
 
-// Major world metropolitan clusters [lon, lat, radiusPx, intensity] for night-side lights
+// Major world metropolitan hubs & coastal corridors [lon, lat, spreadDeg, intensity] for NASA Black Marble pinpoint night lights
 const CITY_CLUSTERS = [
-  [116.4, 39.9, 14, 1.0], [117.2, 39.1, 10, 0.85], [121.5, 31.2, 16, 1.0], [120.2, 30.3, 11, 0.85],
-  [114.1, 22.5, 15, 1.0], [113.3, 23.1, 13, 0.92], [104.1, 30.7, 12, 0.85], [114.3, 30.6, 11, 0.82],
-  [108.9, 34.3, 10, 0.78], [121.5, 25.0, 9, 0.88], [126.9, 37.6, 13, 0.95], [139.7, 35.7, 16, 1.0],
-  [135.5, 34.7, 12, 0.9], [103.8, 1.35, 9, 0.85], [106.8, -6.2, 12, 0.85], [100.5, 13.7, 11, 0.82],
-  [77.2, 28.6, 15, 0.95], [72.9, 19.1, 13, 0.9], [88.4, 22.6, 12, 0.84], [77.6, 13.0, 10, 0.8],
-  [55.3, 25.2, 10, 0.86], [31.2, 30.0, 13, 0.92], [37.6, 55.7, 14, 0.92], [28.9, 41.0, 11, 0.85],
-  [-0.1, 51.5, 15, 0.98], [2.35, 48.85, 14, 0.95], [6.9, 50.9, 14, 0.92], [9.2, 45.5, 12, 0.88],
-  [-3.7, 40.4, 11, 0.85], [13.4, 52.5, 11, 0.84], [18.1, 59.3, 8, 0.75], [3.4, 6.5, 10, 0.78],
-  [28.0, -26.2, 10, 0.78], [-74.0, 40.7, 17, 1.0], [-77.0, 38.9, 13, 0.9], [-87.6, 41.9, 14, 0.92],
-  [-79.4, 43.7, 12, 0.86], [-84.4, 33.7, 12, 0.84], [-95.4, 29.8, 12, 0.86], [-96.8, 32.8, 11, 0.84],
-  [-118.2, 34.1, 15, 0.96], [-122.4, 37.8, 12, 0.88], [-122.3, 47.6, 10, 0.8], [-99.1, 19.4, 14, 0.92],
-  [-46.6, -23.5, 15, 0.94], [-43.2, -22.9, 11, 0.84], [-58.4, -34.6, 13, 0.88], [-70.6, -33.4, 9, 0.78],
-  [151.2, -33.9, 11, 0.85], [144.9, -37.8, 10, 0.82]
+  // East & South Asia
+  [116.4, 39.9, 2.4, 1.0], [117.2, 39.1, 1.8, 0.88], [114.5, 38.0, 2.0, 0.8], [117.0, 36.7, 2.2, 0.82],
+  [121.5, 31.2, 2.6, 1.0], [120.2, 30.3, 2.0, 0.88], [118.8, 32.1, 2.0, 0.86], [120.6, 31.3, 1.6, 0.9],
+  [114.1, 22.5, 2.1, 1.0], [113.3, 23.1, 2.1, 0.95], [118.1, 24.5, 1.5, 0.78], [121.5, 25.0, 1.2, 0.9],
+  [104.1, 30.7, 2.1, 0.88], [106.5, 29.6, 1.8, 0.84], [114.3, 30.6, 2.0, 0.86], [113.6, 34.8, 2.2, 0.84],
+  [108.9, 34.3, 1.8, 0.8], [123.4, 41.8, 1.8, 0.78], [126.9, 37.6, 1.9, 0.98], [129.0, 35.2, 1.4, 0.84],
+  [139.7, 35.7, 2.1, 1.0], [136.9, 35.2, 1.5, 0.88], [135.5, 34.7, 1.7, 0.94], [130.4, 33.6, 1.3, 0.78],
+  [103.8, 1.35, 1.0, 0.92], [101.7, 3.14, 1.4, 0.82], [106.8, -6.2, 2.2, 0.88], [112.7, -7.25, 1.8, 0.8],
+  [100.5, 13.7, 1.8, 0.86], [106.7, 10.8, 1.6, 0.82], [105.8, 21.0, 1.5, 0.8], [121.0, 14.6, 1.5, 0.85],
+  [77.2, 28.6, 2.8, 0.96], [72.9, 19.1, 2.0, 0.92], [88.4, 22.6, 2.3, 0.86], [77.6, 13.0, 1.9, 0.84],
+  [80.3, 13.1, 1.6, 0.8], [78.5, 17.4, 1.7, 0.8], [74.3, 31.5, 2.0, 0.82], [67.0, 24.9, 1.6, 0.8],
+  // Middle East, Africa & Europe
+  [55.3, 25.2, 1.4, 0.92], [51.4, 35.7, 1.8, 0.86], [46.7, 24.7, 1.5, 0.82], [34.8, 32.1, 1.2, 0.86],
+  [31.2, 30.0, 1.8, 0.95], [31.0, 27.2, 1.4, 0.76], [37.6, 55.7, 2.5, 0.94], [30.3, 59.9, 1.6, 0.82],
+  [28.9, 41.0, 1.7, 0.88], [-0.1, 51.5, 2.2, 0.98], [-2.2, 53.5, 1.7, 0.84], [2.35, 48.85, 2.0, 0.96],
+  [4.35, 50.85, 1.8, 0.9], [4.9, 52.37, 1.6, 0.9], [6.9, 50.9, 2.0, 0.92], [8.7, 50.1, 1.6, 0.84],
+  [9.2, 45.5, 2.0, 0.9], [12.5, 41.9, 1.5, 0.84], [-3.7, 40.4, 1.6, 0.88], [2.17, 41.38, 1.4, 0.85],
+  [13.4, 52.5, 1.7, 0.86], [16.37, 48.2, 1.5, 0.8], [21.0, 52.2, 1.7, 0.8], [18.1, 59.3, 1.3, 0.78],
+  [3.4, 6.5, 1.6, 0.8], [28.0, -26.2, 1.7, 0.82], [-7.6, 33.6, 1.4, 0.76],
+  // Americas & Oceania
+  [-74.0, 40.7, 2.3, 1.0], [-71.1, 42.36, 1.6, 0.86], [-75.16, 39.95, 1.6, 0.88], [-77.0, 38.9, 1.7, 0.9],
+  [-87.6, 41.9, 2.2, 0.94], [-83.0, 42.3, 1.7, 0.82], [-79.4, 43.7, 1.8, 0.88], [-73.6, 45.5, 1.5, 0.82],
+  [-84.4, 33.7, 1.9, 0.86], [-80.2, 25.8, 1.5, 0.86], [-95.4, 29.8, 2.0, 0.88], [-96.8, 32.8, 1.9, 0.86],
+  [-112.1, 33.4, 1.6, 0.82], [-118.2, 34.1, 2.1, 0.96], [-122.4, 37.8, 1.7, 0.9], [-122.3, 47.6, 1.5, 0.82],
+  [-99.1, 19.4, 2.0, 0.94], [-46.6, -23.5, 2.1, 0.95], [-43.2, -22.9, 1.6, 0.86], [-58.4, -34.6, 1.9, 0.9],
+  [-70.6, -33.4, 1.4, 0.8], [-74.1, 4.7, 1.5, 0.8], [151.2, -33.9, 1.4, 0.86], [144.9, -37.8, 1.4, 0.84]
 ];
 
 function eciKmToVec3([x, y, z]) {
@@ -114,9 +127,9 @@ function buildEarthTextures() {
   }
   ctx.restore();
 
-  // 2) Night City Lights (R,G) + Land Mask (B) Texture (1024 x 512)
-  const NW = 1024;
-  const NH = 512;
+  // 2) High-Definition NASA Black Marble Pinpoint Night City Lights (R=warm sodium, G=cool LED core) + Land Mask (B) (2048 x 1024)
+  const NW = 2048;
+  const NH = 1024;
   const nightCanvas = document.createElement("canvas");
   nightCanvas.width = NW;
   nightCanvas.height = NH;
@@ -141,21 +154,53 @@ function buildEarthTextures() {
   nctx.fill();
   nctx.clip();
 
-  // Additive city lights inside clipped continents (R, G channels)
+  // Deterministic PRNG for sharp metropolitan pinpoint scatter & highway filaments (zero blurry yellow blobs!)
+  let rng = 0x51f15eed;
+  const nextRand = () => {
+    rng = (rng + 0x6d2b79f5) | 0;
+    let t = Math.imul(rng ^ (rng >>> 15), 1 | rng);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
   nctx.globalCompositeOperation = "lighter";
-  for (const [lon, lat, rad, intensity] of CITY_CLUSTERS) {
+  for (const [lon, lat, spreadDeg, intensity] of CITY_CLUSTERS) {
     const cx = ((lon + 180) / 360) * NW;
     const cy = ((90 - lat) / 180) * NH;
-    const g = nctx.createRadialGradient(cx, cy, 0.5, cx, cy, rad);
-    const rCol = Math.round(255 * intensity);
-    const gCol = Math.round(195 * intensity);
-    g.addColorStop(0, `rgba(${rCol}, ${gCol}, 0, 0.95)`);
-    g.addColorStop(0.4, `rgba(${rCol}, ${Math.round(150 * intensity)}, 0, 0.45)`);
+    const glowR = Math.max(3.2, spreadDeg * 2.6);
+
+    // Subtle regional skyglow (low alpha so it never forms an opaque yellow spot)
+    const g = nctx.createRadialGradient(cx, cy, 0.4, cx, cy, glowR);
+    g.addColorStop(0, `rgba(${Math.round(235 * intensity)}, ${Math.round(165 * intensity)}, 0, 0.34)`);
+    g.addColorStop(0.45, `rgba(${Math.round(190 * intensity)}, ${Math.round(90 * intensity)}, 0, 0.11)`);
     g.addColorStop(1, "rgba(0, 0, 0, 0)");
     nctx.fillStyle = g;
     nctx.beginPath();
-    nctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    nctx.arc(cx, cy, glowR, 0, Math.PI * 2);
     nctx.fill();
+
+    // Crisp cool-white LED metropolitan core pinpoint
+    nctx.fillStyle = `rgba(255, ${Math.round(245 * intensity)}, 0, 0.92)`;
+    nctx.fillRect(cx - 0.9, cy - 0.9, 1.8, 1.8);
+
+    // Surrounding satellite towns & radial highway corridor micro-points
+    const subCount = Math.round(18 + intensity * 24);
+    const axisAngle = nextRand() * Math.PI;
+    for (let s = 0; s < subCount; s++) {
+      const alongCorridor = s % 3 !== 0;
+      const rNorm = Math.pow(nextRand(), 1.65);
+      const ang = alongCorridor
+        ? axisAngle + (nextRand() - 0.5) * 0.55 + (s % 2 === 0 ? 0 : Math.PI)
+        : nextRand() * Math.PI * 2;
+      const distDeg = rNorm * spreadDeg * (alongCorridor ? 1.35 : 0.85);
+      const sx = cx + (distDeg / 360) * NW * Math.cos(ang);
+      const sy = cy + (distDeg / 180) * NH * Math.sin(ang);
+      const pInt = intensity * (1 - rNorm * 0.68) * (0.55 + 0.45 * nextRand());
+      const sz = rNorm < 0.28 ? 1.35 : 0.88;
+      const coolCore = rNorm < 0.25 ? Math.round(220 * pInt) : Math.round(115 * pInt);
+      nctx.fillStyle = `rgba(${Math.round(255 * pInt)}, ${coolCore}, 0, ${(0.42 + 0.48 * pInt).toFixed(2)})`;
+      nctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+    }
   }
   nctx.restore();
 
@@ -406,13 +451,18 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
   // Earth WGS-84 Ellipsoid + Multi-Biome Relief, Bump-Terminator, Bathymetry & Sunset Scattering Shader
   const { dayTex, nightTex } = buildEarthTextures();
+  const maxAniso = renderer.capabilities?.getMaxAnisotropy ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
+  dayTex.anisotropy = maxAniso;
+  nightTex.anisotropy = maxAniso;
   const sunDirUniform = { value: new THREE.Vector3(1, 0.2, 0.4).normalize() };
+  const paperUniform = { value: 0.0 };
 
   const earthMaterial = new THREE.ShaderMaterial({
     uniforms: {
       uDayMap: { value: dayTex },
       uNightMaskMap: { value: nightTex },
-      uSunDir: sunDirUniform
+      uSunDir: sunDirUniform,
+      uIsPaper: paperUniform
     },
     vertexShader: `
       varying vec3 vObjPos;
@@ -430,6 +480,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMaskMap;
       uniform vec3 uSunDir;
+      uniform float uIsPaper;
       varying vec3 vObjPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -448,7 +499,11 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
         vec3 nightSample = texture2D(uNightMaskMap, uv).rgb;
         float landMask = nightSample.b;
         float oceanMask = 1.0 - landMask;
-        vec3 cityLights = vec3(1.0, 0.76, 0.32) * (nightSample.r * 1.42);
+
+        // Dual-temperature pinpoint urban filaments (warm sodium suburbs + cool white LED downtown cores)
+        float microSpark = 0.55 + 0.75 * smoothstep(0.34, 0.80, noise3(p * 240.0)) * (0.55 + 0.45 * noise3(p * 540.0));
+        vec3 cityTone = mix(vec3(1.0, 0.56, 0.18), vec3(1.0, 0.96, 0.88), clamp(nightSample.g * 1.25, 0.0, 1.0));
+        vec3 cityLights = cityTone * pow(nightSample.r, 1.12) * microSpark * 1.48 * (1.0 - uIsPaper);
 
         // 3D Spherical Procedural Continental Relief & Bathymetry
         float elev = fbm3(p * 6.5);
@@ -470,7 +525,13 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
         // Subtle mid-ocean ridge bathymetry variation
         vec3 oceanCol = baseColor * (0.82 + 0.34 * smoothstep(0.3, 0.75, elev));
-        vec3 dayAlbedo = mix(oceanCol, landBiome, landMask);
+        vec3 darkThemeAlbedo = mix(oceanCol, landBiome, landMask);
+
+        // Academic Paper Theme Cartographic Albedo (harmonizes with light #eef5fc canvas)
+        vec3 paperOcean = mix(vec3(0.66, 0.83, 0.96), vec3(0.78, 0.90, 0.98), smoothstep(0.25, 0.75, elev));
+        vec3 paperLand = mix(vec3(0.77, 0.85, 0.80), vec3(0.64, 0.73, 0.69), smoothstep(0.45, 0.82, elev));
+        paperLand = mix(paperLand, vec3(0.93, 0.96, 0.98), smoothstep(0.76, 0.90, absLat));
+        vec3 dayAlbedo = mix(darkThemeAlbedo, mix(paperOcean, paperLand, landMask), uIsPaper);
 
         // Micro-relief normal perturbation on continents for crisp low-Sun terminator shadows
         vec3 N = normalize(vWorldNormal);
@@ -494,19 +555,24 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
         float specBroad = pow(max(dot(N, H), 0.0), 14.0) * 0.22;
         float spec = (specTight + specBroad) * oceanMask * smoothstep(-0.02, 0.24, ndotl);
 
-        vec3 litDay = dayAlbedo * (0.17 + 0.95 * max(ndotl, 0.0)) + vec3(0.65, 0.85, 1.0) * spec * 0.62;
-        vec3 darkNight = dayAlbedo * 0.042 + cityLights * (1.0 - smoothstep(-0.15, 0.07, ndotl));
+        vec3 litDay = mix(
+          dayAlbedo * (0.17 + 0.95 * max(ndotl, 0.0)) + vec3(0.65, 0.85, 1.0) * spec * 0.62,
+          dayAlbedo * (0.72 + 0.34 * max(ndotl, 0.0)) + vec3(1.0) * spec * 0.28,
+          uIsPaper
+        );
+        vec3 darkNight = dayAlbedo * mix(0.042, 0.54, uIsPaper) + cityLights * (1.0 - smoothstep(-0.15, 0.07, ndotl));
 
         // Mie forward-scattering golden sunset glow along terminator & backlit limb
         float mieForward = pow(max(dot(V, -L), 0.0), 3.2);
-        vec3 twilightGlow = mix(vec3(0.92, 0.38, 0.14), vec3(1.0, 0.62, 0.24), mieForward) * twilight * (0.24 + 0.28 * mieForward);
+        vec3 twilightGlow = mix(vec3(0.92, 0.38, 0.14), vec3(1.0, 0.62, 0.24), mieForward) * twilight * (0.24 + 0.28 * mieForward) * (1.0 - uIsPaper * 0.82);
 
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.3);
         vec3 rimSapphire = mix(vec3(0.06, 0.16, 0.42), vec3(0.28, 0.68, 1.0), dayFactor);
         vec3 rimSunset = vec3(1.0, 0.52, 0.18) * mieForward * smoothstep(-0.35, 0.35, ndotl);
-        vec3 rimColor = (rimSapphire + rimSunset * 0.85) * fresnel * 0.56;
+        vec3 rimDark = (rimSapphire + rimSunset * 0.85) * fresnel * 0.56;
+        vec3 rimPaper = vec3(0.02, 0.45, 0.72) * fresnel * 0.32;
 
-        vec3 finalCol = mix(darkNight, litDay, dayFactor) + twilightGlow + rimColor;
+        vec3 finalCol = mix(darkNight, litDay, dayFactor) + twilightGlow + mix(rimDark, rimPaper, uIsPaper);
         gl_FragColor = vec4(finalCol, 1.0);
       }
     `
@@ -573,9 +639,9 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   cloudMesh.scale.set(1, 1 - EARTH.FLATTENING, 1);
   scene.add(cloudMesh);
 
-  // Outer Rayleigh + Mie Sunset Atmosphere Fresnel Halo
+  // Outer Rayleigh + Mie Sunset Atmosphere Fresnel Halo (switches cleanly in Paper Blueprint theme)
   const atmosphereMat = new THREE.ShaderMaterial({
-    uniforms: { uSunDir: sunDirUniform },
+    uniforms: { uSunDir: sunDirUniform, uIsPaper: paperUniform },
     vertexShader: `
       varying vec3 vNormal;
       varying vec3 vWorldPos;
@@ -588,6 +654,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     `,
     fragmentShader: `
       uniform vec3 uSunDir;
+      uniform float uIsPaper;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
       void main() {
@@ -599,8 +666,13 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
         float sunSide = smoothstep(-0.35, 0.55, ndotl);
         float mie = pow(max(dot(V, -L), 0.0), 4.0) * exp(-pow(ndotl * 3.2, 2.0));
         vec3 rayleighCol = mix(vec3(0.09, 0.24, 0.68), vec3(0.30, 0.74, 1.0), sunSide);
-        vec3 glowCol = rayleighCol + vec3(1.0, 0.52, 0.18) * mie * 0.95;
-        gl_FragColor = vec4(glowCol, clamp(rim * (0.26 + 0.64 * sunSide + 0.35 * mie), 0.0, 0.86));
+        vec3 glowCol = mix(rayleighCol + vec3(1.0, 0.52, 0.18) * mie * 0.95, vec3(0.08, 0.48, 0.80), uIsPaper);
+        float alpha = mix(
+          clamp(rim * (0.26 + 0.64 * sunSide + 0.35 * mie), 0.0, 0.86),
+          clamp(rim * 0.30, 0.0, 0.32),
+          uIsPaper
+        );
+        gl_FragColor = vec4(glowCol, alpha);
       }
     `,
     side: THREE.BackSide,
@@ -1481,15 +1553,18 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     if (theme !== lastTheme) {
       lastTheme = theme;
       const isPaper = theme === "paper";
+      paperUniform.value = isPaper ? 1.0 : 0.0;
+      atmosphereMat.blending = isPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
+      atmosphereMat.needsUpdate = true;
       starPoints.visible = !isPaper;
       sunCoronaSprite.visible = !isPaper;
-      orbitLine.material.color.setHex(isPaper ? 0x4f46e5 : 0x7dd3fc);
+      orbitLine.material.color.setHex(isPaper ? 0x4338ca : 0x7dd3fc);
       eqLine.material.color.setHex(isPaper ? 0x0284c7 : 0x38bdf8);
-      eqLine.material.opacity = isPaper ? 0.32 : 0.2;
+      eqLine.material.opacity = isPaper ? 0.38 : 0.2;
       trailMat.blending = isPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
-      trailMat.opacity = isPaper ? 0.65 : 0.88;
+      trailMat.opacity = isPaper ? 0.68 : 0.88;
       umbraColorUniform.value.setHex(isPaper ? 0x4338ca : 0x312e81);
-      umbraOpacityUniform.value = isPaper ? 0.15 : 0.26;
+      umbraOpacityUniform.value = isPaper ? 0.14 : 0.26;
     }
 
     // Rotate Earth, Drifting Cloud Sphere & ECEF Reference Group by real GMST

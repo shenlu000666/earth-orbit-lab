@@ -447,8 +447,12 @@ function applyLayoutModeUI(mode) {
   }
   if (state.layoutMode === "split") {
     els.analysisDrawerBody?.classList.remove("hud-collapsed");
-  } else if (!state.analysisDrawerOpen) {
-    els.analysisDrawerBody?.classList.add("hud-collapsed");
+    document.body.classList.remove("analysis-open");
+  } else {
+    document.body.classList.toggle("analysis-open", Boolean(state.analysisDrawerOpen));
+    if (!state.analysisDrawerOpen) {
+      els.analysisDrawerBody?.classList.add("hud-collapsed");
+    }
   }
   markDirty({ all: true });
   requestAnimationFrame(() => {
@@ -1600,6 +1604,7 @@ function setupControls() {
     state.pipExpanded = !state.pipExpanded;
     state.pipMinimized = false;
     els.vizCard2d?.classList.toggle("pip-expanded", state.pipExpanded);
+    document.body.classList.toggle("pip-wide", state.pipExpanded);
     els.vizCard2d?.classList.remove("pip-minimized");
     els.pipSizeBtn.textContent = state.pipExpanded ? "还原" : "放大";
     if (els.pipCollapseBtn) els.pipCollapseBtn.textContent = "收起";
@@ -1610,6 +1615,8 @@ function setupControls() {
   els.pipCollapseBtn?.addEventListener("click", () => {
     state.pipMinimized = !state.pipMinimized;
     els.vizCard2d?.classList.toggle("pip-minimized", state.pipMinimized);
+    if (state.pipMinimized) document.body.classList.remove("pip-wide");
+    else document.body.classList.toggle("pip-wide", state.pipExpanded);
     els.pipCollapseBtn.textContent = state.pipMinimized ? "展开" : "收起";
     if (!state.pipMinimized) {
       markDirty({ map2d: true });
@@ -1620,6 +1627,7 @@ function setupControls() {
   els.toggleAnalysisDrawerBtn?.addEventListener("click", () => {
     state.analysisDrawerOpen = !state.analysisDrawerOpen;
     els.analysisDrawerBody?.classList.toggle("hud-collapsed", !state.analysisDrawerOpen);
+    document.body.classList.toggle("analysis-open", state.analysisDrawerOpen);
     els.toggleAnalysisDrawerBtn.setAttribute("aria-expanded", String(state.analysisDrawerOpen));
     if (els.analysisDrawerLabel) {
       els.analysisDrawerLabel.textContent = state.analysisDrawerOpen ? "▼ 收起分析舱" : "▲ 展开分析舱";
