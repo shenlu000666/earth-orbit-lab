@@ -638,6 +638,37 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   let secondaryCacheKey = "";
   const secondaryNodeMap = new Map();
 
+  // V4-P1: Earth-Fixed (ECEF) 3D Ground-Relative Trajectory Group (shows GEO hover / IGSO Figure-8 / Molniya loop)
+  const ecefGroup = new THREE.Group();
+  ecefGroup.visible = false;
+  const ecefTrackGeom = new THREE.BufferGeometry();
+  const ecefTrackLine = new THREE.Line(
+    ecefTrackGeom,
+    new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.86 })
+  );
+  ecefGroup.add(ecefTrackLine);
+  scene.add(ecefGroup);
+
+  // V4-P1: Reusable 3D Multi-Station TT&C Network Pool (zero per-frame GC)
+  const MAX_NET_STATIONS = 14;
+  const networkGroup = new THREE.Group();
+  const netStationPool = Array.from({ length: MAX_NET_STATIONS }, () => {
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.017, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    const linkGeom = new THREE.BufferGeometry();
+    const linkLine = new THREE.Line(
+      linkGeom,
+      new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 0.045, gapSize: 0.03, transparent: true, opacity: 0.85 })
+    );
+    beacon.visible = false;
+    linkLine.visible = false;
+    networkGroup.add(beacon, linkLine);
+    return { beacon, linkGeom, linkLine };
+  });
+  scene.add(networkGroup);
+
   // Walker Constellation Points (pre-allocated zero-GC GPU attribute) & Plane Rings
   const MAX_WALKER_SATS = 256;
   const walkerBuffer = new Float32Array(MAX_WALKER_SATS * 3);
@@ -670,10 +701,15 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   const tmpViewDir = new THREE.Vector3();
   const tmpTangent = new THREE.Vector3();
   const tmpSide = new THREE.Vector3();
+  const tmpChaseDelta = new THREE.Vector3();
 
   let lastOrbitSignature = "";
   let lastTargetExtent = 0;
   let lastTheme = "dark";
+  let lastCameraFrame = "eci";
+  let lastGmstForCam = null;
+  let hasLastSatVec = false;
+  const lastSatVecForChase = new THREE.Vector3();
 
   function resizeIfNeeded() {
     const rect = canvas.getBoundingClientRect();
@@ -702,8 +738,10 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     controls.update();
   }
 
-  function rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData) {
+  function rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData, gmst0 = 0) {
     const el = orbitResult.elements;
+    const kin = orbitResult.kinematics;
+    const pert = orbitResult.perturbations;
     const hoh = orbitResult.hohmann;
     const incRad = el.inclinationDeg * DEG2RAD;
     const raanRad = el.raanDeg * DEG2RAD;
@@ -833,25 +871,52 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     argpSprite.scale.setScalar(gizmoScale);
     nuSprite.scale.setScalar(gizmoScale);
 
-    // Hohmann / Plane-Change 3D Transfer Ellipse + Target Circular Orbit
+    // Hohmann Impulsive Ellipse OR Edelbaum Continuous Low-Thrust 3D Spiral + Target Circular Orbit
     transferGroup.visible = Boolean(showTransfer);
     if (showTransfer) {
       const tPts = [];
       const targetIncRad = hoh.targetInclinationDeg * DEG2RAD;
-      const tArgpRad = hoh.transferArgPerigeeDeg * DEG2RAD;
-      for (let i = 0; i <= 96; i++) {
-        const frac = i / 96;
-        const nu = frac * Math.PI;
-        const interpInc = incRad + (targetIncRad - incRad) * frac;
-        const { rEci } = keplerianToECI({
-          aKm: hoh.transferSemiMajorAxisKm,
-          e: hoh.transferEccentricity,
-          incRad: interpInc,
-          raanRad,
-          argPerigeeRad: tArgpRad,
-          nuRad: nu
-        });
-        tPts.push(eciKmToVec3(rEci));
+      if (hoh.isLowThrust) {
+        const spiralTurns = 9;
+        const spiralSteps = 432;
+        transferArcLine.material.color.setHex(0x38bdf8);
+        transferArcLine.material.dashSize = 0.038;
+        transferArcLine.material.gapSize = 0.02;
+        for (let i = 0; i <= spiralSteps; i++) {
+          const frac = i / spiralSteps;
+          const aStep = el.semiMajorAxisKm + (hoh.targetRadiusKm - el.semiMajorAxisKm) * frac;
+          const eStep = el.eccentricity * (1 - frac);
+          const incStep = incRad + (targetIncRad - incRad) * frac;
+          const nuStep = frac * spiralTurns * 2 * Math.PI;
+          const { rEci } = keplerianToECI({
+            aKm: aStep,
+            e: eStep,
+            incRad: incStep,
+            raanRad,
+            argPerigeeRad: argpRad,
+            nuRad: nuStep
+          });
+          tPts.push(eciKmToVec3(rEci));
+        }
+      } else {
+        const tArgpRad = hoh.transferArgPerigeeDeg * DEG2RAD;
+        transferArcLine.material.color.setHex(0xfbbf24);
+        transferArcLine.material.dashSize = 0.08;
+        transferArcLine.material.gapSize = 0.05;
+        for (let i = 0; i <= 96; i++) {
+          const frac = i / 96;
+          const nu = frac * Math.PI;
+          const interpInc = incRad + (targetIncRad - incRad) * frac;
+          const { rEci } = keplerianToECI({
+            aKm: hoh.transferSemiMajorAxisKm,
+            e: hoh.transferEccentricity,
+            incRad: interpInc,
+            raanRad,
+            argPerigeeRad: tArgpRad,
+            nuRad: nu
+          });
+          tPts.push(eciKmToVec3(rEci));
+        }
       }
       transferArcGeom.setFromPoints(tPts);
       transferArcLine.computeLineDistances();
@@ -872,6 +937,36 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       targetOrbitGeom.setFromPoints(targPts);
       targetOrbitLine.computeLineDistances();
     }
+
+    // 1-Sidereal-Day Earth-Fixed (ECEF) 3D Relative Trajectory (Analemma / Figure-8 / Hover loop)
+    const ecefPts = [];
+    const ecefSteps = 240;
+    const spanSec = EARTH.SIDEREAL_DAY;
+    const raanDotRadS = ((pert?.nodalPrecessionDegPerDay || 0) * DEG2RAD) / EARTH.SOLAR_DAY;
+    const argpDotRadS = ((pert?.apsidalRotationDegPerDay || 0) * DEG2RAD) / EARTH.SOLAR_DAY;
+    const nRadS = kin?.meanMotionRadPerSec || Math.sqrt(EARTH.MU / Math.pow(el.semiMajorAxisKm, 3));
+    const nu0Rad = el.trueAnomalyDeg * DEG2RAD;
+    for (let i = 0; i <= ecefSteps; i++) {
+      const dt = (i / ecefSteps) * spanSec;
+      // Approximate nu progression smoothly (exact for e=0, high-fidelity visual trace for eccentric orbits)
+      const nuApprox = nu0Rad + nRadS * dt + 2 * el.eccentricity * (Math.sin(nu0Rad + nRadS * dt) - Math.sin(nu0Rad));
+      const { rEci } = keplerianToECI({
+        aKm: el.semiMajorAxisKm,
+        e: el.eccentricity,
+        incRad,
+        raanRad: raanRad + raanDotRadS * dt,
+        argPerigeeRad: argpRad + argpDotRadS * dt,
+        nuRad: nuApprox
+      });
+      const g = gmst0 + EARTH.OMEGA_E * dt;
+      const cg = Math.cos(g);
+      const sg = Math.sin(g);
+      const xEcef = cg * rEci[0] + sg * rEci[1];
+      const yEcef = -sg * rEci[0] + cg * rEci[1];
+      const zEcef = rEci[2];
+      ecefPts.push(eciKmToVec3([xEcef, yEcef, zEcef]));
+    }
+    ecefTrackGeom.setFromPoints(ecefPts);
 
     // Walker Constellation Plane Rings
     while (walkerRingsGroup.children.length > 0) {
@@ -970,11 +1065,13 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   function render(frameArgs) {
     const {
       theme = "dark",
+      cameraFrame = "eci",
       orbitResult,
       gmstRad,
       sunInfo,
       station,
       stationLook,
+      networkStationItems = [],
       minElevationDeg = 10,
       showTransfer,
       showMotionTrail = true,
@@ -984,7 +1081,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       constellationData,
       secondarySatellites = []
     } = frameArgs || {};
-    if (!orbitResult) return;
+    if (!orbitResult) return false;
     resizeIfNeeded();
 
     if (theme !== lastTheme) {
@@ -1000,8 +1097,12 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       umbraOpacityUniform.value = isPaper ? 0.16 : 0.28;
     }
 
-    // Rotate Earth by real GMST
+    // Rotate Earth & ECEF Reference Group by real GMST
     earthMesh.rotation.y = gmstRad;
+    ecefGroup.rotation.y = gmstRad;
+    ecefGroup.visible = cameraFrame === "ecef";
+    orbitLine.material.transparent = cameraFrame === "ecef";
+    orbitLine.material.opacity = cameraFrame === "ecef" ? 0.28 : 1.0;
 
     // Update Sun direction + 3D Earth Umbra Shadow Cone
     if (sunInfo?.uSunEci) {
@@ -1023,19 +1124,65 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       el.argPerigeeDeg.toFixed(2),
       hoh.targetAltKm.toFixed(0),
       hoh.targetInclinationDeg.toFixed(2),
+      hoh.isLowThrust ? "spiral" : "impulsive",
       showTransfer ? "1" : "0",
+      cameraFrame === "ecef" ? "ecef" : "eci",
       constellationData?.planeRings?.length || 0
     ].join("|");
 
     if (sig !== lastOrbitSignature) {
       lastOrbitSignature = sig;
-      rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData);
+      rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData, gmstRad);
     }
 
     // Position Spacecraft & Orient in True LVLH Attitude + Sun-Tracking Solar Wings
     const inst = orbitResult.instantaneous;
     const satVec = eciKmToVec3(inst.rEciKm);
     const vVec = eciKmToVec3(inst.vEciKmS).normalize();
+
+    // Camera Reference Frame Transitions & Tracking (ECI Inertial / ECEF Earth-Fixed / Spacecraft Chase)
+    if (cameraFrame !== lastCameraFrame) {
+      if (cameraFrame === "chase") {
+        controls.minDistance = 0.12;
+        const radialOut = satVec.clone().normalize();
+        const chaseDist = Math.max(0.28, Math.min(1.5, (el.apogeeRadiusKm / R_EQ) * 0.24));
+        camera.position
+          .copy(satVec)
+          .addScaledVector(vVec, -chaseDist * 0.85)
+          .addScaledVector(radialOut, chaseDist * 0.58);
+        controls.target.copy(satVec);
+      } else {
+        controls.minDistance = 1.32;
+        if (lastCameraFrame === "chase") {
+          resetCamera(orbitResult, showTransfer);
+        } else {
+          controls.target.set(0, 0, 0);
+        }
+      }
+      lastCameraFrame = cameraFrame;
+      lastGmstForCam = gmstRad;
+      lastSatVecForChase.copy(satVec);
+      hasLastSatVec = true;
+    } else if (cameraFrame === "ecef") {
+      if (lastGmstForCam !== null) {
+        const dGmst = gmstRad - lastGmstForCam;
+        if (Math.abs(dGmst) > 1e-9) {
+          camera.position.applyAxisAngle(UP_AXIS, dGmst);
+        }
+      }
+      controls.target.set(0, 0, 0);
+      lastGmstForCam = gmstRad;
+    } else if (cameraFrame === "chase") {
+      if (hasLastSatVec) {
+        tmpChaseDelta.subVectors(satVec, lastSatVecForChase);
+        camera.position.add(tmpChaseDelta);
+      }
+      controls.target.copy(satVec);
+    } else {
+      lastGmstForCam = gmstRad;
+    }
+    lastSatVecForChase.copy(satVec);
+    hasLastSatVec = true;
     satGroup.position.copy(satVec);
     const camDist = camera.position.distanceTo(satVec);
     const satScale = Math.max(0.45, Math.min(8.5, camDist * 0.22));
@@ -1193,6 +1340,33 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       stationBeacon.visible = false;
       stationConeGroup.visible = false;
       commsLinkLine.visible = false;
+    }
+
+    // Extra Multi-Station TT&C Network Beacons & Simultaneous 3D Tracking Links
+    const extraList = station ? networkStationItems.filter(it => it.station.id !== station.id) : [];
+    const beaconScale = Math.max(0.55, Math.min(3.6, camera.position.distanceTo(new THREE.Vector3(0, 0, 0)) * 0.2));
+    for (let k = 0; k < MAX_NET_STATIONS; k++) {
+      const slot = netStationPool[k];
+      const item = extraList[k];
+      if (!item) {
+        slot.beacon.visible = false;
+        slot.linkLine.visible = false;
+        continue;
+      }
+      const nEcef = geodeticToECEF(item.station.latDeg, item.station.lonDeg, (item.station.altKm || 0) + 12);
+      const nEci = [cosG * nEcef[0] - sinG * nEcef[1], sinG * nEcef[0] + cosG * nEcef[1], nEcef[2]];
+      const nVec = eciKmToVec3(nEci);
+      slot.beacon.position.copy(nVec);
+      slot.beacon.scale.setScalar(beaconScale);
+      slot.beacon.material.color.setHex(item.look?.visible ? 0x34d399 : 0x38bdf8);
+      slot.beacon.visible = true;
+      if (item.look?.visible) {
+        slot.linkGeom.setFromPoints([nVec, satVec]);
+        slot.linkLine.computeLineDistances();
+        slot.linkLine.visible = true;
+      } else {
+        slot.linkLine.visible = false;
+      }
     }
 
     // Secondary Multi-Satellite Comparison & 3D Inter-Satellite Links

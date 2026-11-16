@@ -509,10 +509,19 @@ export function eciToSubsatellitePoint(rEci, gmstRad = 0) {
   };
 }
 
+const LIGHT_SPEED_KMS = 299792.458;
+
 /**
- * Compute topocentric Azimuth / Elevation / Slant Range from a WGS-84 ground station
+ * Compute topocentric Azimuth / Elevation / Slant Range + optional Range-Rate, RF Doppler & FSPL from a WGS-84 ground station
  */
-export function computeTopocentricLookAngles(rSatEciKm, gmstRad, station, minElevationDeg = 10) {
+export function computeTopocentricLookAngles(
+  rSatEciKm,
+  gmstRad,
+  station,
+  minElevationDeg = 10,
+  vSatEciKmS = null,
+  freqMhz = 2250
+) {
   const cosG = Math.cos(gmstRad);
   const sinG = Math.sin(gmstRad);
   const xSatEcef = cosG * rSatEciKm[0] + sinG * rSatEciKm[1];
@@ -540,10 +549,27 @@ export function computeTopocentricLookAngles(rSatEciKm, gmstRad, station, minEle
   const elevationDeg = Math.asin(clamp(up / (rangeKm || 1), -1, 1)) * RAD2DEG;
   const azimuthDeg = normalizeDeg(Math.atan2(east, north) * RAD2DEG);
 
+  let rangeRateKmS = 0;
+  let dopplerHz = 0;
+  if (Array.isArray(vSatEciKmS) && rangeKm > 1e-6) {
+    // Exact time derivative of r_ECEF = R_z(gmst) * r_ECI (station is fixed in ECEF)
+    const vxEcef = cosG * vSatEciKmS[0] + sinG * vSatEciKmS[1] + EARTH.OMEGA_E * ySatEcef;
+    const vyEcef = -sinG * vSatEciKmS[0] + cosG * vSatEciKmS[1] - EARTH.OMEGA_E * xSatEcef;
+    const vzEcef = vSatEciKmS[2];
+    rangeRateKmS = (rx * vxEcef + ry * vyEcef + rz * vzEcef) / rangeKm;
+    dopplerHz = (-rangeRateKmS / LIGHT_SPEED_KMS) * (Math.max(1, freqMhz) * 1e6);
+  }
+
+  const fsplDb =
+    32.4478 + 20 * Math.log10(Math.max(0.01, rangeKm)) + 20 * Math.log10(Math.max(1, freqMhz));
+
   return {
     azimuthDeg,
     elevationDeg,
     rangeKm,
+    rangeRateKmS,
+    dopplerHz,
+    fsplDb,
     visible: elevationDeg >= minElevationDeg
   };
 }
@@ -743,6 +769,99 @@ export function predictGroundPasses(
     station,
     { startUtcMs, hours, minElevationDeg, maxPasses, stepSec }
   );
+}
+
+/**
+ * Evaluate multi-station TT&C ground network joint coverage ratio & longest tracking blackout gap over `hours`
+ */
+export function evaluateGroundNetworkCoverage(
+  orbitResult,
+  stations = [],
+  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, stepSec = 60, evalPosAt = null } = {}
+) {
+  if (!Array.isArray(stations) || stations.length === 0) {
+    return {
+      stationCount: 0,
+      coverageRatio: 0,
+      coveragePercent: 0,
+      totalContactSec: 0,
+      maxGapSec: hours * 3600
+    };
+  }
+
+  let getPos = evalPosAt;
+  if (!getPos) {
+    const {
+      semiMajorAxisKm: aKm,
+      eccentricity: e,
+      inclinationDeg,
+      raanDeg,
+      argPerigeeDeg,
+      meanAnomalyDeg
+    } = orbitResult.elements;
+    const { meanMotionRadPerSec } = orbitResult.kinematics;
+    const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = orbitResult.perturbations;
+    const incRad = inclinationDeg * DEG2RAD;
+    const raan0 = raanDeg * DEG2RAD;
+    const argp0 = argPerigeeDeg * DEG2RAD;
+    const M0 = meanAnomalyDeg * DEG2RAD;
+    const raanDot = (nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+    const argpDot = (apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+
+    getPos = dtSec => {
+      const M = M0 + meanMotionRadPerSec * dtSec;
+      const E = solveKepler(M, e);
+      const nuRad = trueFromEccentric(E, e);
+      return keplerianToECI({
+        aKm,
+        e,
+        incRad,
+        raanRad: raan0 + raanDot * dtSec,
+        argPerigeeRad: argp0 + argpDot * dtSec,
+        nuRad
+      }).rEci;
+    };
+  }
+
+  const gmst0 = computeGMST(startUtcMs);
+  const totalSec = hours * 3600;
+  const steps = Math.max(1, Math.floor(totalSec / stepSec));
+  let coveredSteps = 0;
+  let currentGapSteps = 0;
+  let maxGapSteps = 0;
+
+  for (let i = 0; i <= steps; i++) {
+    const dt = i * stepSec;
+    const rEci = getPos(dt);
+    const gmst = gmst0 + EARTH.OMEGA_E * dt;
+    let anyVisible = false;
+    if (rEci) {
+      for (let s = 0; s < stations.length; s++) {
+        if (computeTopocentricLookAngles(rEci, gmst, stations[s], minElevationDeg).visible) {
+          anyVisible = true;
+          break;
+        }
+      }
+    }
+    if (anyVisible) {
+      coveredSteps++;
+      if (currentGapSteps > maxGapSteps) maxGapSteps = currentGapSteps;
+      currentGapSteps = 0;
+    } else {
+      currentGapSteps++;
+    }
+  }
+  if (currentGapSteps > maxGapSteps) maxGapSteps = currentGapSteps;
+
+  const totalSamples = steps + 1;
+  const coverageRatio = coveredSteps / totalSamples;
+  return {
+    stationCount: stations.length,
+    coverageRatio,
+    coveragePercent: coverageRatio * 100,
+    totalContactSec: Math.round(coverageRatio * totalSec),
+    maxGapSec: Math.min(totalSec, maxGapSteps * stepSec)
+  };
 }
 
 // Piecewise exponential thermosphere model (CIRA / US Standard Atmosphere 1976 mean solar activity)

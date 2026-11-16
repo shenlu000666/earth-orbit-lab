@@ -484,6 +484,31 @@
             </div>
 
             <div id="stationLiveReadout" class="station-readout">测站实时视线计算中…</div>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="rfBandSelect">射频信道多普勒与路径损耗</label>
+                <select id="rfBandSelect" class="select-small">
+                  <option value="437">UHF 437 MHz</option>
+                  <option value="2250" selected>S 频段 2.25 GHz</option>
+                  <option value="8400">X 频段 8.40 GHz</option>
+                  <option value="26000">Ka 频段 26.0 GHz</option>
+                </select>
+              </div>
+              <div id="rfDopplerReadout" class="station-readout rf-readout">多普勒频移 Δf 计算中…</div>
+            </div>
+
+            <div class="field">
+              <div class="field-top">
+                <label>多测站联合测控网 (TT&amp;C 接力)</label>
+                <div class="inline-row">
+                  <button type="button" id="selectAllNetStationsBtn" class="chip-btn">全选国内网</button>
+                  <button type="button" id="clearNetStationsBtn" class="chip-btn">仅单站</button>
+                </div>
+              </div>
+              <div id="networkStationChips" class="multi-sat-grid"></div>
+              <div id="networkCoverageReadout" class="isl-readout hidden" role="status"></div>
+            </div>
           </div>
         </section>
 
@@ -603,17 +628,27 @@
     <!-- Main Visualizer & Telemetry Stage -->
     <section class="main-stage">
       <div class="viz-grid">
-        <div class="panel viz-card">
+        <div id="vizCard3d" class="panel viz-card">
           <div class="viz-header">
             <div>
-              <h2>三维地心惯性系轨道视图 (ECI 3D)</h2>
-              <span class="hint">拖拽旋转地球 · 滚轮缩放 · 真实日夜灯光与三维转移轨迹</span>
+              <h2 id="title3dFrame">三维地心惯性系轨道视图 (ECI 3D)</h2>
+              <span id="hint3dFrame" class="hint">拖拽旋转 · 滚轮缩放 · 支持切换 ECEF 地固系与星载跟随视角</span>
             </div>
             <div class="sim-controls">
               <div class="segmented" role="tablist" aria-label="三维渲染引擎切换">
                 <button type="button" id="renderWebglBtn" class="seg-btn active">WebGL 地球</button>
                 <button type="button" id="renderCanvasBtn" class="seg-btn">矢量投影</button>
               </div>
+              <select
+                id="cameraFrameSelect"
+                class="select-small"
+                aria-label="三维相机参考坐标系切换"
+                title="ECI 惯性系 / ECEF 地固系（观察静止轨道定点与北斗8字轨迹） / 星载跟随视角"
+              >
+                <option value="eci" selected>参考系: ECI 惯性</option>
+                <option value="ecef">参考系: ECEF 地固</option>
+                <option value="chase">🛰 星载跟随视角</option>
+              </select>
               <button type="button" id="playPauseBtn" class="btn-small active">⏸ 暂停</button>
               <label class="speed-label" for="timeWarpSelect">倍速</label>
               <select id="timeWarpSelect" class="select-small">
@@ -625,6 +660,7 @@
                 <option value="3600">3600×</option>
               </select>
               <button type="button" id="resetCamBtn" class="btn-small">视角复位</button>
+              <button type="button" id="fullscreen3dBtn" class="btn-small" title="全屏展开三维轨道座舱">⛶ 全屏</button>
             </div>
           </div>
           <div class="canvas-wrap">
@@ -650,7 +686,7 @@
                 <span><i class="dot dot-perigee"></i>近地点 P</span>
                 <span><i class="dot dot-apogee"></i>远地点 A</span>
                 <span><i class="dot dot-sat"></i>航天器</span>
-                <span><i class="dot dot-transfer"></i>转移椭圆</span>
+                <span id="legendTransferItem"><i class="dot dot-transfer"></i>转移轨迹</span>
               </div>
               <div class="layer-pills" aria-label="三维物理图层开关">
                 <button type="button" id="toggleTrailBtn" class="chip-btn active" title="开启/关闭航天器发光运动尾迹带">运动尾迹</button>

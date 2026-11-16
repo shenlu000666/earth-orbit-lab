@@ -907,6 +907,31 @@ input[type="range"]::-moz-range-thumb {
   color: var(--rose);
 }
 
+.rf-readout {
+  font-size: 0.69rem;
+  color: var(--cyan-strong);
+}
+
+.viz-card:fullscreen {
+  padding: 18px 22px;
+  background: var(--bg-body);
+  justify-content: space-between;
+}
+
+.viz-card:fullscreen .canvas-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.viz-card:fullscreen #orbitWebglCanvas,
+.viz-card:fullscreen #orbit3dCanvas {
+  flex: 1;
+  height: 100%;
+  max-height: calc(100vh - 125px);
+  aspect-ratio: auto;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

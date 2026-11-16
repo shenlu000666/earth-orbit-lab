@@ -19,6 +19,7 @@ import {
   evaluateSolarEclipse,
   computeTopocentricLookAngles,
   predictGroundPasses,
+  evaluateGroundNetworkCoverage,
   sampleOrbitProfile,
   generateWalkerConstellation,
   generateEphemerisCSV,
@@ -421,4 +422,41 @@ test("V4-P0: Pure-orbit station-disabled mode (station=null) & unified ISL range
   assert.ok(Math.abs(los.rangeKm - Math.SQRT2 * 7000) < 1e-6);
   assert.equal(los.rangeKm, los.distanceKm);
   assert.equal(los.minTangentAltKm, los.minAltitudeKm);
+});
+
+test("V4-P1: Exact ECEF Earth-rotation RF Doppler shift, FSPL link budget & multi-station TT&C network coverage", () => {
+  // 1) Equatorial GEO stationary above (0°N, 0°E): v_ECI = [0, OMEGA_E * r_GEO, 0] => zero range-rate & zero Doppler!
+  const rGeo = 42164.17;
+  const zeroStation = { id: "eq0", name: "赤道零度站", latDeg: 0, lonDeg: 0, altKm: 0 };
+  const geoLook = computeTopocentricLookAngles(
+    [rGeo, 0, 0],
+    0,
+    zeroStation,
+    10,
+    [0, EARTH.OMEGA_E * rGeo, 0],
+    2250
+  );
+  assert.ok(Math.abs(geoLook.rangeRateKmS) < 1e-7, `GEO range-rate should be 0, got ${geoLook.rangeRateKmS}`);
+  assert.ok(Math.abs(geoLook.dopplerHz) < 1e-2, `GEO Doppler should be 0 Hz, got ${geoLook.dopplerHz}`);
+
+  // 2) Approaching LEO satellite directly toward station along +X -> negative range-rate & positive Doppler
+  const sBand1000 = computeTopocentricLookAngles(
+    [EARTH.R_EQ + 1000, 0, 0],
+    0,
+    zeroStation,
+    10,
+    [-5.0, EARTH.OMEGA_E * (EARTH.R_EQ + 1000), 0],
+    2250
+  );
+  assert.ok(Math.abs(sBand1000.rangeRateKmS - (-5.0)) < 1e-4);
+  assert.ok(sBand1000.dopplerHz > 37000 && sBand1000.dopplerHz < 38000); // +37.53 kHz at 2.25 GHz
+  assert.ok(Math.abs(sBand1000.fsplDb - 159.49) < 0.05);
+
+  // 3) Multi-station 6-site network achieves higher 24h LEO coverage & smaller blackout gap than a single station
+  const iss = calculateOrbit(PRESET_ORBITS.find(p => p.id === "iss"));
+  const startUtcMs = Date.UTC(2026, 10, 16, 0, 0, 0);
+  const singleCov = evaluateGroundNetworkCoverage(iss, [GROUND_STATIONS[0]], { startUtcMs, hours: 24, stepSec: 60 });
+  const netCov = evaluateGroundNetworkCoverage(iss, GROUND_STATIONS, { startUtcMs, hours: 24, stepSec: 60 });
+  assert.ok(netCov.coveragePercent > singleCov.coveragePercent, "6-station network must exceed single-station coverage");
+  assert.ok(netCov.maxGapSec <= singleCov.maxGapSec);
 });

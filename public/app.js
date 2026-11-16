@@ -19,6 +19,7 @@ import {
   computeTopocentricLookAngles,
   computeElevationFootprintAngle,
   predictGroundPasses,
+  evaluateGroundNetworkCoverage,
   sampleOrbitProfile,
   generateWalkerConstellation,
   checkEarthLineOfSight
@@ -28,6 +29,7 @@ import {
   propagateTLEToState,
   sampleTLEGroundTrack,
   predictTLEGroundPasses,
+  evaluateTLEGroundNetworkCoverage,
   sampleTLEOrbitProfile
 } from "./tle-propagator.js";
 import { WORLD_LAND_RINGS } from "./vendor/world-land.js";
@@ -86,6 +88,7 @@ const state = {
   activeCatnr: 25544,
   tleMeanElements: null,
   renderEngine: "webgl", // "webgl" | "canvas"
+  cameraFrame: "eci", // "eci" | "ecef" | "chase"
   showTransfer3d: true,
   showMotionTrail: true,
   showUmbraCone: true,
@@ -124,6 +127,10 @@ const state = {
   customStation: { id: "custom", name: "自定义地面站", latDeg: 31.23, lonDeg: 121.47, altKm: 0.02 },
   userStations: loadSavedUserStations(),
   minElevationDeg: 10,
+  rfFreqMhz: 2250,
+  networkStationIds: [],
+  networkStationItems: [],
+  networkCoverage: null,
   stationLook: null,
   passes: [],
   selectedPassIndex: 0,
@@ -217,6 +224,12 @@ const els = {
   minElevationRange: document.getElementById("minElevationRange"),
   walkerSelect: document.getElementById("walkerSelect"),
   stationLiveReadout: document.getElementById("stationLiveReadout"),
+  rfBandSelect: document.getElementById("rfBandSelect"),
+  rfDopplerReadout: document.getElementById("rfDopplerReadout"),
+  selectAllNetStationsBtn: document.getElementById("selectAllNetStationsBtn"),
+  clearNetStationsBtn: document.getElementById("clearNetStationsBtn"),
+  networkStationChips: document.getElementById("networkStationChips"),
+  networkCoverageReadout: document.getElementById("networkCoverageReadout"),
   toggleStationQuickBtn: document.getElementById("toggleStationQuickBtn"),
   toggleFootprintBtn: document.getElementById("toggleFootprintBtn"),
   clearMultiSatBtn: document.getElementById("clearMultiSatBtn"),
@@ -237,6 +250,12 @@ const els = {
   dragSummaryList: document.getElementById("dragSummaryList"),
   renderWebglBtn: document.getElementById("renderWebglBtn"),
   renderCanvasBtn: document.getElementById("renderCanvasBtn"),
+  vizCard3d: document.getElementById("vizCard3d"),
+  title3dFrame: document.getElementById("title3dFrame"),
+  hint3dFrame: document.getElementById("hint3dFrame"),
+  cameraFrameSelect: document.getElementById("cameraFrameSelect"),
+  fullscreen3dBtn: document.getElementById("fullscreen3dBtn"),
+  legendTransferItem: document.getElementById("legendTransferItem"),
   playPauseBtn: document.getElementById("playPauseBtn"),
   timeWarpSelect: document.getElementById("timeWarpSelect"),
   resetCamBtn: document.getElementById("resetCamBtn"),
@@ -384,6 +403,28 @@ function setWorkbenchTab(tabId) {
     btn.setAttribute("aria-selected", String(active));
     pane.classList.toggle("hidden", !active);
   }
+}
+
+function applyCameraFrameUI(frame) {
+  state.cameraFrame = frame === "ecef" || frame === "chase" ? frame : "eci";
+  if (els.cameraFrameSelect) els.cameraFrameSelect.value = state.cameraFrame;
+  if (els.title3dFrame) {
+    els.title3dFrame.textContent =
+      state.cameraFrame === "ecef"
+        ? "三维地固系轨道视图 (ECEF 3D · 地表静止)"
+        : state.cameraFrame === "chase"
+        ? "三维星载跟随视角 (Spacecraft Chase 3D)"
+        : "三维地心惯性系轨道视图 (ECI 3D)";
+  }
+  if (els.hint3dFrame) {
+    els.hint3dFrame.textContent =
+      state.cameraFrame === "ecef"
+        ? "地球经度锁定静止 · 绿线为 24h 地固相对轨迹（观察静止星悬停与北斗 8 字环）"
+        : state.cameraFrame === "chase"
+        ? "相机伴飞航天器 · 拖拽可自由环视太阳翼对日指向与下方地球过境"
+        : "拖拽旋转 · 滚轮缩放 · 支持切换 ECEF 地固系与星载跟随视角";
+  }
+  markDirty({ view3d: true });
 }
 
 function setRenderEngineUI(engine) {
@@ -743,6 +784,45 @@ function renderMultiSatChips() {
     .join("");
 }
 
+function getAllSelectableStations() {
+  return [...GROUND_STATIONS, ...state.userStations];
+}
+
+function getActiveNetworkStations() {
+  if (!state.stationEnabled) return [];
+  const primary = getActiveStation();
+  const byId = new Map([[primary.id, primary]]);
+  const pool = getAllSelectableStations();
+  for (const id of state.networkStationIds) {
+    const found = pool.find(s => s.id === id);
+    if (found) byId.set(found.id, found);
+  }
+  return Array.from(byId.values());
+}
+
+function renderNetworkStationChips() {
+  if (!els.networkStationChips) return;
+  const pool = getAllSelectableStations();
+  els.networkStationChips.innerHTML = pool
+    .map(st => {
+      const isPrimary = st.id === state.stationId;
+      const selected = isPrimary || state.networkStationIds.includes(st.id);
+      const shortLabel = st.name.replace(/航天城|发射场|测控站/g, "").slice(0, 6) || st.name.slice(0, 6);
+      return `
+        <button
+          type="button"
+          class="multi-sat-chip ${selected ? "selected" : ""}"
+          data-net-sta="${st.id}"
+          title="${st.name} (${fmt(st.latDeg, 2)}°, ${fmt(st.lonDeg, 2)}°)"
+        >
+          <span class="multi-sat-dot" style="background:${isPrimary ? "#facc15" : "#34d399"}"></span>
+          <span>${shortLabel}${isPrimary ? "·主" : ""}</span>
+        </button>
+      `;
+    })
+    .join("");
+}
+
 function refreshStationSelectOptions() {
   const customLabel = `📍 临时选点 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
     state.customStation.latDeg >= 0 ? "N" : "S"
@@ -768,6 +848,7 @@ function refreshStationSelectOptions() {
     userOpts +
     `<option value="custom" ${state.stationId === "custom" ? "selected" : ""}>${customLabel}</option>`;
   syncCustomStationEditorFromActive();
+  renderNetworkStationChips();
 }
 
 function detachManualModeFromTle() {
@@ -1214,6 +1295,9 @@ function buildEngineeringSnapshot() {
     stationId: state.stationId,
     customStation: state.customStation,
     userStations: state.userStations,
+    networkStationIds: state.networkStationIds,
+    rfFreqMhz: state.rfFreqMhz,
+    cameraFrame: state.cameraFrame,
     minElevationDeg: state.minElevationDeg,
     walkerId: state.walkerId,
     secondarySatIds: state.secondarySatIds,
@@ -1278,6 +1362,17 @@ async function hydrateCloudSnapshotIfPresent() {
     if (snap.stationId) {
       state.stationId = snap.stationId;
       refreshStationSelectOptions();
+    }
+    if (Array.isArray(snap.networkStationIds)) {
+      state.networkStationIds = snap.networkStationIds.slice(0, 14);
+      renderNetworkStationChips();
+    }
+    if (Number.isFinite(snap.rfFreqMhz)) {
+      state.rfFreqMhz = snap.rfFreqMhz;
+      if (els.rfBandSelect) els.rfBandSelect.value = String(state.rfFreqMhz);
+    }
+    if (snap.cameraFrame === "eci" || snap.cameraFrame === "ecef" || snap.cameraFrame === "chase") {
+      applyCameraFrameUI(snap.cameraFrame);
     }
     syncStationToggleButtonsUI();
     if (Number.isFinite(snap.minElevationDeg)) state.minElevationDeg = snap.minElevationDeg;
@@ -1449,12 +1544,86 @@ function setupControls() {
   els.deleteCustomStationBtn?.addEventListener("click", () => {
     const idx = state.userStations.findIndex(u => u.id === state.stationId);
     if (idx < 0) return;
+    const removedId = state.userStations[idx].id;
     state.userStations.splice(idx, 1);
+    state.networkStationIds = state.networkStationIds.filter(id => id !== removedId);
     persistUserStations(state.userStations);
     state.stationId = GROUND_STATIONS[0].id;
     refreshStationSelectOptions();
     recomputeAll({ commitValues: false, recomputePasses: true });
     syncUrlWithState();
+  });
+
+  // RF Carrier Frequency Band & Multi-Station TT&C Network Controls
+  els.rfBandSelect?.addEventListener("change", e => {
+    state.rfFreqMhz = Number(e.target.value) || 2250;
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      updateTelemetryUI(state.orbitResult);
+    }
+  });
+
+  els.networkStationChips?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-net-sta]");
+    if (!btn) return;
+    const id = btn.dataset.netSta;
+    if (id === state.stationId) return; // primary station is always in active set when enabled
+    const idx = state.networkStationIds.indexOf(id);
+    if (idx >= 0) state.networkStationIds.splice(idx, 1);
+    else state.networkStationIds.push(id);
+    renderNetworkStationChips();
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      recomputePassesAndRender();
+      updateTelemetryUI(state.orbitResult);
+      markDirty({ all: true });
+    }
+  });
+
+  els.selectAllNetStationsBtn?.addEventListener("click", () => {
+    state.networkStationIds = getAllSelectableStations()
+      .map(s => s.id)
+      .filter(id => id !== state.stationId);
+    renderNetworkStationChips();
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      recomputePassesAndRender();
+      updateTelemetryUI(state.orbitResult);
+      markDirty({ all: true });
+    }
+  });
+
+  els.clearNetStationsBtn?.addEventListener("click", () => {
+    state.networkStationIds = [];
+    renderNetworkStationChips();
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      recomputePassesAndRender();
+      updateTelemetryUI(state.orbitResult);
+      markDirty({ all: true });
+    }
+  });
+
+  // 3D Camera Frame Selector & Fullscreen Toggle
+  els.cameraFrameSelect?.addEventListener("change", e => {
+    applyCameraFrameUI(e.target.value);
+    renderActive3DView();
+  });
+
+  els.fullscreen3dBtn?.addEventListener("click", () => {
+    const card = els.vizCard3d;
+    if (!card) return;
+    if (!document.fullscreenElement) {
+      card.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (els.fullscreen3dBtn) {
+      els.fullscreen3dBtn.textContent = document.fullscreenElement === els.vizCard3d ? "🗗 退出全屏" : "⛶ 全屏";
+    }
+    markDirty({ all: true });
   });
 
   // Mission Timeline Transport, Scrubber & Arbitrary Epoch Picker
@@ -2090,8 +2259,35 @@ function updateEnvironmentAtSimTime(res) {
   res.instantaneous.subSatellite = eciToSubsatellitePoint(res.instantaneous.rEciKm, state.gmstRad);
   state.shadowInfo = evaluateSolarEclipse(res.instantaneous.rEciKm, state.sunInfo.rSunEciKm);
   state.stationLook = station
-    ? computeTopocentricLookAngles(res.instantaneous.rEciKm, state.gmstRad, station, state.minElevationDeg)
+    ? computeTopocentricLookAngles(
+        res.instantaneous.rEciKm,
+        state.gmstRad,
+        station,
+        state.minElevationDeg,
+        res.instantaneous.vEciKmS,
+        state.rfFreqMhz
+      )
     : null;
+
+  if (station) {
+    const netStations = getActiveNetworkStations();
+    state.networkStationItems = netStations.map(st => ({
+      station: st,
+      look:
+        st.id === station.id
+          ? state.stationLook
+          : computeTopocentricLookAngles(
+              res.instantaneous.rEciKm,
+              state.gmstRad,
+              st,
+              state.minElevationDeg,
+              res.instantaneous.vEciKmS,
+              state.rfFreqMhz
+            )
+    }));
+  } else {
+    state.networkStationItems = [];
+  }
   state.constellationData = generateWalkerConstellation(
     res,
     getActiveWalkerConfig(),
@@ -2148,6 +2344,7 @@ function recomputePassesAndRender() {
   if (!state.orbitResult) return;
   if (!state.stationEnabled) {
     state.passes = [];
+    state.networkCoverage = null;
     renderPassTable(null);
     markDirty({ skyplot: true });
     drawSkyplotView();
@@ -2169,6 +2366,27 @@ function recomputePassesAndRender() {
           minElevationDeg: state.minElevationDeg,
           maxPasses: 10
         });
+
+  const netStations = getActiveNetworkStations();
+  if (netStations.length > 1) {
+    state.networkCoverage =
+      state.sourceMode === "tle" && state.activeTleRaw
+        ? evaluateTLEGroundNetworkCoverage(state.activeTleRaw, netStations, {
+            startUtcMs: simMs,
+            hours: 24,
+            minElevationDeg: state.minElevationDeg,
+            stepSec: 60
+          })
+        : evaluateGroundNetworkCoverage(state.orbitResult, netStations, {
+            startUtcMs: simMs,
+            hours: 24,
+            minElevationDeg: state.minElevationDeg,
+            stepSec: 60
+          });
+  } else {
+    state.networkCoverage = null;
+  }
+
   if (state.selectedPassIndex >= state.passes.length) {
     state.selectedPassIndex = 0;
   }
@@ -2357,6 +2575,45 @@ function updateTelemetryUI(res) {
       )}° · ${fmt(lk.rangeKm, 0)} km${walkerExtra}`
     );
     els.stationLiveReadout.classList.toggle("visible", lk.visible || state.constellationData.visibleAtStationCount > 0);
+
+    if (els.rfDopplerReadout) {
+      const dopSign = lk.dopplerHz >= 0 ? "+" : "";
+      const dopStr =
+        Math.abs(lk.dopplerHz) >= 1e6
+          ? `${dopSign}${fmt(lk.dopplerHz / 1e6, 3)} MHz`
+          : `${dopSign}${fmt(lk.dopplerHz / 1e3, 2)} kHz`;
+      const rrSign = lk.rangeRateKmS >= 0 ? "+" : "";
+      setTextIfChanged(
+        els.rfDopplerReadout,
+        `Δf ${dopStr} | 径向 ρ̇ ${rrSign}${fmt(lk.rangeRateKmS, 2)} km/s | FSPL ${fmt(lk.fsplDb, 1)} dB`
+      );
+    }
+  }
+
+  if (els.networkCoverageReadout) {
+    if (!state.stationEnabled || state.networkStationItems.length <= 1 || !state.networkCoverage) {
+      els.networkCoverageReadout.classList.add("hidden");
+    } else {
+      els.networkCoverageReadout.classList.remove("hidden");
+      const liveLocks = state.networkStationItems.filter(it => it.look?.visible).length;
+      const cov = state.networkCoverage;
+      els.networkCoverageReadout.innerHTML = `
+        <div class="isl-row">
+          <span>📡 联合测控网 (${cov.stationCount} 站协同)</span>
+          <span class="${liveLocks > 0 ? "isl-clear" : ""}">瞬时接力 ${liveLocks}/${cov.stationCount} 站</span>
+        </div>
+        <div class="isl-row">
+          <span>24h 联合覆盖率: <strong>${fmt(cov.coveragePercent, 1)}%</strong></span>
+          <span>最长盲区: ${formatDuration(cov.maxGapSec)}</span>
+        </div>
+      `;
+    }
+  }
+
+  if (els.legendTransferItem) {
+    els.legendTransferItem.innerHTML = hohmann.isLowThrust
+      ? '<i class="dot dot-footprint"></i>电推螺旋升轨'
+      : '<i class="dot dot-transfer"></i>脉冲转移椭圆';
   }
 
   if (els.islReadoutBox) {
@@ -2437,11 +2694,13 @@ function renderActive3DView() {
   if (state.renderEngine === "webgl" && webglCtrl) {
     return webglCtrl.render({
       theme: state.theme,
+      cameraFrame: state.cameraFrame,
       orbitResult: state.orbitResult,
       gmstRad: state.gmstRad,
       sunInfo: state.sunInfo,
       station: state.stationEnabled ? getActiveStation() : null,
       stationLook: state.stationEnabled ? state.stationLook : null,
+      networkStationItems: state.stationEnabled ? state.networkStationItems : [],
       minElevationDeg: state.minElevationDeg,
       showTransfer: state.showTransfer3d,
       showMotionTrail: state.showMotionTrail,
@@ -2625,6 +2884,7 @@ function drawGroundTrackMap() {
     stationEnabled: state.stationEnabled,
     activeStation: state.stationEnabled ? getActiveStation() : null,
     extraStations: state.userStations,
+    networkStationItems: state.stationEnabled ? state.networkStationItems : [],
     stationLook: state.stationEnabled ? state.stationLook : null,
     minElevationDeg: state.minElevationDeg,
     showFootprint: state.showFootprint2d,

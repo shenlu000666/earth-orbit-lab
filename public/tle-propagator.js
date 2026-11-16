@@ -7,7 +7,8 @@ import {
   computeSunPositionECI,
   evaluateSolarEclipse,
   eciToSubsatellitePoint,
-  scanPassesWithEvaluator
+  scanPassesWithEvaluator,
+  evaluateGroundNetworkCoverage
 } from "./orbit-engine.js";
 
 /**
@@ -178,6 +179,28 @@ export function predictTLEGroundPasses(
     station,
     { startUtcMs, hours, minElevationDeg, maxPasses, stepSec }
   );
+}
+
+/**
+ * Evaluate 24h multi-station TT&C joint coverage using exact SGP4 propagation
+ */
+export function evaluateTLEGroundNetworkCoverage(
+  rawText,
+  stations = [],
+  { startUtcMs = Date.now(), hours = 24, minElevationDeg = 10, stepSec = 60 } = {}
+) {
+  const { satrec } = compileTLESatrec(rawText);
+  return evaluateGroundNetworkCoverage(null, stations, {
+    startUtcMs,
+    hours,
+    minElevationDeg,
+    stepSec,
+    evalPosAt: dtSec => {
+      const pv = propagate(satrec, new Date(startUtcMs + dtSec * 1000));
+      if (!pv || !pv.position || typeof pv.position === "boolean") return null;
+      return [pv.position.x, pv.position.y, pv.position.z];
+    }
+  });
 }
 
 /**

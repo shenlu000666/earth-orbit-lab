@@ -137,6 +137,7 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     stationEnabled = true,
     activeStation,
     extraStations = [],
+    networkStationItems = [],
     stationLook,
     minElevationDeg = 10,
     showFootprint = true,
@@ -326,6 +327,35 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
       ctx.fillStyle = pal.stationLabel;
       ctx.font = "bold 10px 'JetBrains Mono', sans-serif";
       ctx.fillText(activeStation.name.slice(0, 6), Math.min(W - 60, stX + 10), Math.max(12, stY - 4));
+
+      // Joint Multi-Station TT&C Network Markers & Relay Links
+      for (const item of networkStationItems) {
+        if (!item?.station || item.station.id === activeStation.id) continue;
+        const [nx, ny] = lonLatToXY(item.station.lonDeg, item.station.latDeg, W, H);
+        if (item.look?.visible && Math.abs(item.station.lonDeg - sub.lonDeg) < 165) {
+          ctx.save();
+          ctx.strokeStyle = pal.stationActive;
+          ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 1.45;
+          ctx.beginPath();
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(sx, sy);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.fillStyle = item.look?.visible ? pal.stationActive : pal.footprintMask;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = item.look?.visible ? pal.stationActive : pal.footprintMask;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 7.0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = pal.stationLabel;
+        ctx.font = "9.5px 'JetBrains Mono', sans-serif";
+        ctx.fillText(item.station.name.slice(0, 4), Math.min(W - 48, nx + 8), Math.max(12, ny - 3));
+      }
     }
 
     // Primary Satellite Sub-point Marker
