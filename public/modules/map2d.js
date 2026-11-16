@@ -134,9 +134,12 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     orbitResult,
     groundTrack = [],
     sunInfo,
+    stationEnabled = true,
     activeStation,
+    extraStations = [],
     stationLook,
     minElevationDeg = 10,
+    showFootprint = true,
     constellationData,
     secondarySatellites = [],
     hoverTrackPoint = null
@@ -207,23 +210,28 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     }
     ctx.stroke();
 
-    // All preset ground station pins (inactive stations clickable!)
-    for (const gs of GROUND_STATIONS) {
-      if (activeStation && gs.id === activeStation.id) continue;
-      const [gx, gy] = lonLatToXY(gs.lonDeg, gs.latDeg, W, H);
-      ctx.fillStyle = pal.stationInactive;
-      ctx.beginPath();
-      ctx.arc(gx, gy, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+    const showStationLayer = Boolean(stationEnabled && activeStation);
+
+    // All preset + saved custom ground station pins (inactive stations clickable when station layer is ON!)
+    if (showStationLayer) {
+      const allPins = [...GROUND_STATIONS, ...(extraStations || [])];
+      for (const gs of allPins) {
+        if (gs.id === activeStation.id) continue;
+        const [gx, gy] = lonLatToXY(gs.lonDeg, gs.latDeg, W, H);
+        ctx.fillStyle = pal.stationInactive;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    const [stX, stY] = lonLatToXY(activeStation.lonDeg, activeStation.latDeg, W, H);
+    const [stX, stY] = showStationLayer ? lonLatToXY(activeStation.lonDeg, activeStation.latDeg, W, H) : [0, 0];
 
     // Walker Constellation sub-satellite dots & station links
     if (constellationData && constellationData.satellites.length > 0) {
       for (const cSat of constellationData.satellites) {
         const [cx, cy] = lonLatToXY(cSat.lonDeg, cSat.latDeg, W, H);
-        if (cSat.visible && Math.abs(activeStation.lonDeg - cSat.lonDeg) < 165) {
+        if (showStationLayer && cSat.visible && Math.abs(activeStation.lonDeg - cSat.lonDeg) < 165) {
           ctx.strokeStyle = theme === "paper" ? "rgba(5, 150, 105, 0.42)" : "rgba(52, 211, 153, 0.36)";
           ctx.lineWidth = 1.0;
           ctx.beginPath();
@@ -231,7 +239,7 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
           ctx.lineTo(cx, cy);
           ctx.stroke();
         }
-        ctx.fillStyle = cSat.visible ? pal.stationActive : pal.footprintMask;
+        ctx.fillStyle = showStationLayer && cSat.visible ? pal.stationActive : pal.footprintMask;
         ctx.beginPath();
         ctx.arc(cx, cy, 2.9, 0, Math.PI * 2);
         ctx.fill();
@@ -280,41 +288,45 @@ export function createGroundTrackRenderer(prepareHiDPICanvas) {
     }
 
     // Instantaneous sub-satellite footprints
-    const lat0 = sub.latDeg * DEG2RAD;
-    const lon0 = sub.lonDeg * DEG2RAD;
-    const horizonAngle = computeElevationFootprintAngle(inst.radiusKm, 0);
-    const maskedAngle = computeElevationFootprintAngle(inst.radiusKm, minElevationDeg);
+    if (showFootprint) {
+      const lat0 = sub.latDeg * DEG2RAD;
+      const lon0 = sub.lonDeg * DEG2RAD;
+      const horizonAngle = computeElevationFootprintAngle(inst.radiusKm, 0);
+      const maskedAngle = computeElevationFootprintAngle(inst.radiusKm, minElevationDeg);
 
-    if (minElevationDeg > 0.5) {
-      drawSphericalCircleOnMap(ctx, lat0, lon0, horizonAngle, W, H, pal.footprintHorizon, 1.1, true);
+      if (minElevationDeg > 0.5) {
+        drawSphericalCircleOnMap(ctx, lat0, lon0, horizonAngle, W, H, pal.footprintHorizon, 1.1, true);
+      }
+      drawSphericalCircleOnMap(ctx, lat0, lon0, maskedAngle, W, H, pal.footprintMask, 1.65, false);
     }
-    drawSphericalCircleOnMap(ctx, lat0, lon0, maskedAngle, W, H, pal.footprintMask, 1.65, false);
 
-    if (stationLook?.visible && Math.abs(activeStation.lonDeg - sub.lonDeg) < 165) {
-      ctx.save();
-      ctx.strokeStyle = pal.stationActive;
-      ctx.setLineDash([4, 3]);
-      ctx.lineWidth = 1.75;
+    if (showStationLayer) {
+      if (stationLook?.visible && Math.abs(activeStation.lonDeg - sub.lonDeg) < 165) {
+        ctx.save();
+        ctx.strokeStyle = pal.stationActive;
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.75;
+        ctx.beginPath();
+        ctx.moveTo(stX, stY);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Active Ground Station Marker
+      ctx.fillStyle = pal.stationActive;
       ctx.beginPath();
-      ctx.moveTo(stX, stY);
-      ctx.lineTo(sx, sy);
+      ctx.arc(stX, stY, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = pal.stationActive;
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(stX, stY, 8.8, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
+      ctx.fillStyle = pal.stationLabel;
+      ctx.font = "bold 10px 'JetBrains Mono', sans-serif";
+      ctx.fillText(activeStation.name.slice(0, 6), Math.min(W - 60, stX + 10), Math.max(12, stY - 4));
     }
-
-    // Active Ground Station Marker
-    ctx.fillStyle = pal.stationActive;
-    ctx.beginPath();
-    ctx.arc(stX, stY, 4.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = pal.stationActive;
-    ctx.lineWidth = 1.35;
-    ctx.beginPath();
-    ctx.arc(stX, stY, 8.8, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = pal.stationLabel;
-    ctx.font = "bold 10px 'JetBrains Mono', sans-serif";
-    ctx.fillText(activeStation.name.slice(0, 5), Math.min(W - 56, stX + 10), Math.max(12, stY - 4));
 
     // Primary Satellite Sub-point Marker
     ctx.fillStyle = pal.satHalo;

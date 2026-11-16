@@ -1402,7 +1402,10 @@ export function checkEarthLineOfSight(r1EciKm, r2EciKm, tangentAltKm = 80) {
   const dz = r2EciKm[2] - r1EciKm[2];
   const distSq = dx * dx + dy * dy + dz * dz;
   const rangeKm = Math.sqrt(distSq);
-  if (distSq < 1e-6) return { rangeKm: 0, unobstructed: true, minTangentAltKm: Math.hypot(...r1EciKm) - EARTH.R_EQ };
+  if (distSq < 1e-6) {
+    const minAlt = Math.hypot(...r1EciKm) - EARTH.R_EQ;
+    return { rangeKm: 0, distanceKm: 0, unobstructed: true, minTangentAltKm: minAlt, minAltitudeKm: minAlt };
+  }
 
   const t = clamp(-(r1EciKm[0] * dx + r1EciKm[1] * dy + r1EciKm[2] * dz) / distSq, 0, 1);
   const cx = r1EciKm[0] + t * dx;
@@ -1412,8 +1415,10 @@ export function checkEarthLineOfSight(r1EciKm, r2EciKm, tangentAltKm = 80) {
   const minTangentAltKm = closestRadiusKm - EARTH.R_EQ;
   return {
     rangeKm,
+    distanceKm: rangeKm,
     unobstructed: closestRadiusKm >= EARTH.R_EQ + tangentAltKm,
-    minTangentAltKm
+    minTangentAltKm,
+    minAltitudeKm: minTangentAltKm
   };
 }
 

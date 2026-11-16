@@ -213,7 +213,7 @@ function makeTagSprite(text, accentHex = "#38bdf8") {
   return { sprite, tex };
 }
 
-export function createOrbitWebGLController(canvas) {
+export function createOrbitWebGLController(canvas, { onInvalidate = null } = {}) {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
@@ -239,6 +239,9 @@ export function createOrbitWebGLController(canvas) {
   controls.enablePan = false;
   controls.minDistance = 1.32;
   controls.maxDistance = 180;
+  if (typeof onInvalidate === "function") {
+    controls.addEventListener("change", onInvalidate);
+  }
 
   // Starfield background in inertial space
   const starCount = 1350;
@@ -1187,7 +1190,9 @@ export function createOrbitWebGLController(canvas) {
         commsLinkLine.visible = false;
       }
     } else {
+      stationBeacon.visible = false;
       stationConeGroup.visible = false;
+      commsLinkLine.visible = false;
     }
 
     // Secondary Multi-Satellite Comparison & 3D Inter-Satellite Links
@@ -1209,8 +1214,9 @@ export function createOrbitWebGLController(canvas) {
       constellationGroup.visible = false;
     }
 
-    controls.update();
+    const cameraMoved = controls.update();
     renderer.render(scene, camera);
+    return cameraMoved;
   }
 
   return {

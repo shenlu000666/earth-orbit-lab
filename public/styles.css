@@ -842,6 +842,71 @@ input[type="range"]::-moz-range-thumb {
   color: var(--emerald);
 }
 
+.station-off-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-bright);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.custom-station-box {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 6px 9px;
+}
+
+.custom-station-box summary {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--cyan-strong);
+  cursor: pointer;
+  user-select: none;
+}
+
+.custom-station-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.custom-coord-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.text-input-compact {
+  width: 148px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: var(--text-main);
+  font-size: 0.75rem;
+  outline: none;
+}
+
+.btn-small.muted-off {
+  border-color: var(--border);
+  color: var(--text-muted);
+  background: var(--bg-card);
+}
+
+.btn-small.btn-danger {
+  border-color: rgba(251, 113, 133, 0.45);
+  color: var(--rose);
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;

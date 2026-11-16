@@ -46,10 +46,39 @@ const ALT_LOG_MAX = 400000;
 const SMA_LOG_MIN = 6460;
 const SMA_LOG_MAX = 406000;
 
+function loadSavedUserStations() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("orbit_user_stations") || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(s => s && typeof s.id === "string" && Number.isFinite(Number(s.latDeg)) && Number.isFinite(Number(s.lonDeg)))
+      .slice(0, 12)
+      .map(s => ({
+        id: String(s.id),
+        name: String(s.name || "自建测控站").slice(0, 18),
+        latDeg: Math.max(-89.5, Math.min(89.5, Number(s.latDeg))),
+        lonDeg: Math.max(-180, Math.min(180, Number(s.lonDeg))),
+        altKm: Math.max(0, Math.min(12, Number(s.altKm) || 0))
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistUserStations(list) {
+  try {
+    localStorage.setItem("orbit_user_stations", JSON.stringify(list.slice(0, 12)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 const state = {
   theme: localStorage.getItem("orbit_theme") === "paper" ? "paper" : "dark",
   tzMode: localStorage.getItem("orbit_tz") === "utc8" ? "utc8" : "utc",
   workbenchTab: "orbit",
+  stationEnabled: localStorage.getItem("orbit_station_enabled") !== "0",
+  showFootprint2d: true,
   pickStationArmed: false,
   sourceMode: "preset", // "preset" | "tle"
   activeTleRaw: "",
@@ -93,6 +122,7 @@ const state = {
   shadowInfo: { state: "sunlight", label: "☀ 阳照区", inShadow: false },
   stationId: "beijing",
   customStation: { id: "custom", name: "自定义地面站", latDeg: 31.23, lonDeg: 121.47, altKm: 0.02 },
+  userStations: loadSavedUserStations(),
   minElevationDeg: 10,
   stationLook: null,
   passes: [],
@@ -170,12 +200,25 @@ const els = {
   argPerigeeRange: document.getElementById("argPerigeeRange"),
   trueAnomaly: document.getElementById("trueAnomaly"),
   trueAnomalyRange: document.getElementById("trueAnomalyRange"),
+  toggleStationMasterBtn: document.getElementById("toggleStationMasterBtn"),
+  stationOffBanner: document.getElementById("stationOffBanner"),
+  enableStationBannerBtn: document.getElementById("enableStationBannerBtn"),
+  stationControlsBody: document.getElementById("stationControlsBody"),
+  customStationDetails: document.getElementById("customStationDetails"),
+  customStName: document.getElementById("customStName"),
+  customStLat: document.getElementById("customStLat"),
+  customStLon: document.getElementById("customStLon"),
+  customStAlt: document.getElementById("customStAlt"),
+  saveCustomStationBtn: document.getElementById("saveCustomStationBtn"),
+  deleteCustomStationBtn: document.getElementById("deleteCustomStationBtn"),
   pickMapStationBtn: document.getElementById("pickMapStationBtn"),
   stationSelect: document.getElementById("stationSelect"),
   minElevation: document.getElementById("minElevation"),
   minElevationRange: document.getElementById("minElevationRange"),
   walkerSelect: document.getElementById("walkerSelect"),
   stationLiveReadout: document.getElementById("stationLiveReadout"),
+  toggleStationQuickBtn: document.getElementById("toggleStationQuickBtn"),
+  toggleFootprintBtn: document.getElementById("toggleFootprintBtn"),
   clearMultiSatBtn: document.getElementById("clearMultiSatBtn"),
   multiSatList: document.getElementById("multiSatList"),
   islReadoutBox: document.getElementById("islReadoutBox"),
@@ -277,15 +320,38 @@ function prepareHiDPICanvas(canvas, fallbackAspect = 720 / 440) {
 const groundTrackRenderer = createGroundTrackRenderer(prepareHiDPICanvas);
 const profileChartRenderer = createProfileChartRenderer(prepareHiDPICanvas);
 
+// Dirty-flag 0-FPS idle sleep & throttled chart redraw scheduler
+const dirty = {
+  view3d: true,
+  dampingFramesLeft: 0,
+  map2d: true,
+  profile: true,
+  skyplot: true,
+  lastChartAnimMs: 0
+};
+
+function markDirty({ view3d = false, map2d = false, profile = false, skyplot = false, all = false } = {}) {
+  if (all || view3d) dirty.view3d = true;
+  if (all || map2d) dirty.map2d = true;
+  if (all || profile) dirty.profile = true;
+  if (all || skyplot) dirty.skyplot = true;
+}
+
 // Async code-split WebGL 3D Earth loader (non-blocking first paint!)
 let webglCtrl = null;
 import("./scene3d-webgl.js")
   .then(mod => {
-    webglCtrl = mod.createOrbitWebGLController(els.orbitWebglCanvas);
+    webglCtrl = mod.createOrbitWebGLController(els.orbitWebglCanvas, {
+      onInvalidate: () => {
+        dirty.view3d = true;
+        dirty.dampingFramesLeft = 45;
+      }
+    });
     if (!webglCtrl) {
       setRenderEngineUI("canvas");
     } else if (state.renderEngine === "webgl" && state.orbitResult) {
       webglCtrl.resetCamera(state.orbitResult, state.showTransfer3d);
+      markDirty({ view3d: true });
       renderActive3DView();
     }
   })
@@ -298,6 +364,7 @@ function applyThemeUI(theme) {
   document.documentElement.dataset.theme = state.theme;
   localStorage.setItem("orbit_theme", state.theme);
   els.themeToggleBtn.textContent = state.theme === "paper" ? "🌑 深空座舱" : "☀ 科研白底";
+  markDirty({ all: true });
   renderActive3DView();
   drawGroundTrackMap();
   drawOrbitProfileChart();
@@ -329,11 +396,13 @@ function setRenderEngineUI(engine) {
   els.orbit3dCanvas.classList.toggle("hidden", isWebgl);
   els.renderWebglBtn.classList.toggle("active", isWebgl);
   els.renderCanvasBtn.classList.toggle("active", !isWebgl);
+  markDirty({ view3d: true });
 }
 
 function setupCanvasObservers() {
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver(() => {
+      markDirty({ all: true });
       renderActive3DView();
       drawGroundTrackMap();
       drawOrbitProfileChart();
@@ -477,6 +546,7 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
   if (recomputePasses) {
     recomputePassesAndRender();
   }
+  markDirty({ all: true });
   updateTelemetryUI(res);
 }
 
@@ -487,6 +557,8 @@ function seekSimulationToElapsedSec(targetElapsedSec, opts = {}) {
 
 function getActiveStation() {
   if (state.stationId === "custom") return state.customStation;
+  const userHit = state.userStations.find(s => s.id === state.stationId);
+  if (userHit) return userHit;
   return GROUND_STATIONS.find(s => s.id === state.stationId) || GROUND_STATIONS[0];
 }
 
@@ -549,16 +621,75 @@ function updateElectricParamsVisibility() {
 }
 
 function setPickStationMode(armed) {
+  if (armed && !state.stationEnabled) {
+    setStationEnabledUI(true, { skipSyncUrl: true });
+  }
   state.pickStationArmed = Boolean(armed);
   els.pickMapStationBtn.classList.toggle("picking", state.pickStationArmed);
-  els.pickMapStationBtn.textContent = state.pickStationArmed ? "🎯 请点击右侧地图…" : "📍 图上取点选站";
+  els.pickMapStationBtn.textContent = state.pickStationArmed ? "🎯 请点击右侧地图…" : "📍 图上选站";
   els.groundTrackWrap.classList.toggle("pick-armed", state.pickStationArmed);
   setTextIfChanged(
     els.mapHintText,
     state.pickStationArmed
       ? "选站模式已激活：请点击 2D 世界地图任意位置放置自定义地面站"
-      : "离屏硬件加速底图 · 悬停拾取星下点 · 点击国内测站圆点快速切换"
+      : state.stationEnabled
+      ? "离屏加速底图 · 悬停拾取星下点 · 点击台站切换（Alt+点击或点「图上选站」自选坐标）"
+      : "纯轨道净空模式（测站已关闭）· 悬停拾取星下点 · 点击右下「地面测站」可恢复开启"
   );
+}
+
+function syncStationToggleButtonsUI() {
+  const on = Boolean(state.stationEnabled);
+  if (els.toggleStationMasterBtn) {
+    els.toggleStationMasterBtn.classList.toggle("active", on);
+    els.toggleStationMasterBtn.classList.toggle("muted-off", !on);
+    els.toggleStationMasterBtn.setAttribute("aria-pressed", String(on));
+    els.toggleStationMasterBtn.textContent = on ? "📡 测站开启" : "🚫 测站已关";
+  }
+  if (els.toggleStationQuickBtn) {
+    els.toggleStationQuickBtn.classList.toggle("active", on);
+  }
+  if (els.stationOffBanner) {
+    els.stationOffBanner.classList.toggle("hidden", on);
+  }
+  if (els.stationControlsBody) {
+    els.stationControlsBody.classList.toggle("hidden", !on);
+  }
+  if (els.pickMapStationBtn) {
+    els.pickMapStationBtn.classList.toggle("hidden", !on);
+  }
+}
+
+function setStationEnabledUI(enabled, { skipSyncUrl = false } = {}) {
+  state.stationEnabled = Boolean(enabled);
+  localStorage.setItem("orbit_station_enabled", state.stationEnabled ? "1" : "0");
+  if (!state.stationEnabled && state.pickStationArmed) {
+    state.pickStationArmed = false;
+    els.groundTrackWrap.classList.remove("pick-armed");
+  }
+  syncStationToggleButtonsUI();
+  setPickStationMode(false);
+  if (state.orbitResult) {
+    updateEnvironmentAtSimTime(state.orbitResult);
+    recomputePassesAndRender();
+    updateTelemetryUI(state.orbitResult);
+  }
+  markDirty({ all: true });
+  if (!skipSyncUrl) syncUrlWithState();
+}
+
+function syncCustomStationEditorFromActive() {
+  if (!els.customStName) return;
+  const active = getActiveStation();
+  const isSavedUser = state.userStations.some(u => u.id === state.stationId);
+  const src = isSavedUser || state.stationId === "custom" ? active : state.customStation;
+  els.customStName.value = src.name || "自定义地面站";
+  els.customStLat.value = fmt(src.latDeg, 2);
+  els.customStLon.value = fmt(src.lonDeg, 2);
+  els.customStAlt.value = fmt(src.altKm || 0, 2);
+  if (els.deleteCustomStationBtn) {
+    els.deleteCustomStationBtn.classList.toggle("hidden", !isSavedUser);
+  }
 }
 
 function initPresetsAndCatalogs() {
@@ -613,9 +744,19 @@ function renderMultiSatChips() {
 }
 
 function refreshStationSelectOptions() {
-  const customLabel = `📍 自定义测站 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
+  const customLabel = `📍 临时选点 (${fmt(Math.abs(state.customStation.latDeg), 2)}°${
     state.customStation.latDeg >= 0 ? "N" : "S"
   }, ${fmt(Math.abs(state.customStation.lonDeg), 2)}°${state.customStation.lonDeg >= 0 ? "E" : "W"})`;
+
+  const userOpts = state.userStations
+    .map(
+      u =>
+        `<option value="${u.id}" ${u.id === state.stationId ? "selected" : ""}>⭐ ${u.name} (${fmt(
+          Math.abs(u.latDeg),
+          2
+        )}°${u.latDeg >= 0 ? "N" : "S"}, ${fmt(Math.abs(u.lonDeg), 2)}°${u.lonDeg >= 0 ? "E" : "W"})</option>`
+    )
+    .join("");
 
   els.stationSelect.innerHTML =
     GROUND_STATIONS.map(
@@ -624,7 +765,9 @@ function refreshStationSelectOptions() {
           1
         )}°N, ${s.lonDeg.toFixed(1)}°E)</option>`
     ).join("") +
+    userOpts +
     `<option value="custom" ${state.stationId === "custom" ? "selected" : ""}>${customLabel}</option>`;
+  syncCustomStationEditorFromActive();
 }
 
 function detachManualModeFromTle() {
@@ -915,9 +1058,12 @@ function buildShareUrl() {
   p.set("tinc", fmt(state.targetInclinationDeg, 1));
   p.set("isp", String(Math.round(state.ispSec)));
   p.set("sta", state.stationId);
-  if (state.stationId === "custom") {
-    p.set("clat", fmt(state.customStation.latDeg, 2));
-    p.set("clon", fmt(state.customStation.lonDeg, 2));
+  if (!state.stationEnabled) p.set("st_on", "0");
+  else p.delete("st_on");
+  const activeSta = getActiveStation();
+  if (state.stationId === "custom" || state.userStations.some(u => u.id === state.stationId)) {
+    p.set("clat", fmt(activeSta.latDeg, 2));
+    p.set("clon", fmt(activeSta.lonDeg, 2));
   } else {
     p.delete("clat");
     p.delete("clon");
@@ -961,14 +1107,20 @@ function loadStateFromUrl() {
     applyThemeUI("paper");
   }
 
+  if (p.get("st_on") === "0") {
+    state.stationEnabled = false;
+  } else if (p.get("st_on") === "1") {
+    state.stationEnabled = true;
+  }
+
   if (p.has("sta")) {
     const sta = p.get("sta");
-    if (sta === "custom") {
+    if (sta === "custom" || (!GROUND_STATIONS.some(s => s.id === sta) && p.has("clat") && p.has("clon"))) {
       state.stationId = "custom";
       state.customStation.latDeg = readNum("clat", state.customStation.latDeg);
       state.customStation.lonDeg = readNum("clon", state.customStation.lonDeg);
       refreshStationSelectOptions();
-    } else if (GROUND_STATIONS.some(s => s.id === sta)) {
+    } else if (GROUND_STATIONS.some(s => s.id === sta) || state.userStations.some(u => u.id === sta)) {
       state.stationId = sta;
       refreshStationSelectOptions();
     }
@@ -1058,8 +1210,10 @@ function buildEngineeringSnapshot() {
     ispSec: state.ispSec,
     spacecraftMassKg: state.spacecraftMassKg,
     thrustMN: state.thrustMN,
+    stationEnabled: state.stationEnabled,
     stationId: state.stationId,
     customStation: state.customStation,
+    userStations: state.userStations,
     minElevationDeg: state.minElevationDeg,
     walkerId: state.walkerId,
     secondarySatIds: state.secondarySatIds,
@@ -1113,6 +1267,11 @@ async function hydrateCloudSnapshotIfPresent() {
 
     if (snap.theme) applyThemeUI(snap.theme);
     if (snap.tzMode === "utc8" || snap.tzMode === "utc") state.tzMode = snap.tzMode;
+    if (typeof snap.stationEnabled === "boolean") state.stationEnabled = snap.stationEnabled;
+    if (Array.isArray(snap.userStations) && snap.userStations.length > 0) {
+      state.userStations = snap.userStations.slice(0, 12);
+      persistUserStations(state.userStations);
+    }
     if (snap.customStation && typeof snap.customStation === "object") {
       state.customStation = { ...state.customStation, ...snap.customStation };
     }
@@ -1120,6 +1279,7 @@ async function hydrateCloudSnapshotIfPresent() {
       state.stationId = snap.stationId;
       refreshStationSelectOptions();
     }
+    syncStationToggleButtonsUI();
     if (Number.isFinite(snap.minElevationDeg)) state.minElevationDeg = snap.minElevationDeg;
     if (Number.isFinite(snap.ispSec)) state.ispSec = snap.ispSec;
     if (Number.isFinite(snap.spacecraftMassKg)) state.spacecraftMassKg = snap.spacecraftMassKg;
@@ -1230,6 +1390,7 @@ function setupControls() {
     btn.addEventListener("click", () => {
       state[stateKey] = !state[stateKey];
       btn.classList.toggle("active", state[stateKey]);
+      markDirty({ view3d: true });
       renderActive3DView();
     });
   };
@@ -1237,6 +1398,64 @@ function setupControls() {
   bindLayerToggle(els.toggleUmbraBtn, "showUmbraCone");
   bindLayerToggle(els.toggleStationConeBtn, "showStationCone");
   bindLayerToggle(els.toggleGizmosBtn, "showAngleGizmos");
+
+  // Ground Station Master ON/OFF & 2D Map Quick Layer Toggles
+  syncStationToggleButtonsUI();
+  els.toggleStationMasterBtn?.addEventListener("click", () => {
+    setStationEnabledUI(!state.stationEnabled);
+  });
+  els.enableStationBannerBtn?.addEventListener("click", () => {
+    setStationEnabledUI(true);
+  });
+  els.toggleStationQuickBtn?.addEventListener("click", () => {
+    setStationEnabledUI(!state.stationEnabled);
+  });
+  els.toggleFootprintBtn?.addEventListener("click", () => {
+    state.showFootprint2d = !state.showFootprint2d;
+    els.toggleFootprintBtn.classList.toggle("active", state.showFootprint2d);
+    markDirty({ map2d: true });
+    drawGroundTrackMap();
+  });
+
+  // Custom Station Precise Editor Save & Delete
+  els.saveCustomStationBtn?.addEventListener("click", () => {
+    const rawName = (els.customStName?.value || "").trim() || "自建测控站";
+    const lat = Math.max(-89.5, Math.min(89.5, Number(els.customStLat?.value) || 0));
+    const lon = Math.max(-180, Math.min(180, Number(els.customStLon?.value) || 0));
+    const alt = Math.max(0, Math.min(12, Number(els.customStAlt?.value) || 0));
+
+    const existingIdx = state.userStations.findIndex(
+      u => u.id === state.stationId || u.name.toLowerCase() === rawName.toLowerCase()
+    );
+    let targetId;
+    if (existingIdx >= 0) {
+      targetId = state.userStations[existingIdx].id;
+      state.userStations[existingIdx] = { id: targetId, name: rawName.slice(0, 18), latDeg: lat, lonDeg: lon, altKm: alt };
+    } else {
+      targetId = `usr-${Date.now().toString(36).slice(-5)}`;
+      state.userStations.push({ id: targetId, name: rawName.slice(0, 18), latDeg: lat, lonDeg: lon, altKm: alt });
+      if (state.userStations.length > 12) state.userStations.shift();
+    }
+    persistUserStations(state.userStations);
+    state.stationId = targetId;
+    state.stationEnabled = true;
+    localStorage.setItem("orbit_station_enabled", "1");
+    syncStationToggleButtonsUI();
+    refreshStationSelectOptions();
+    recomputeAll({ commitValues: false, recomputePasses: true });
+    syncUrlWithState();
+  });
+
+  els.deleteCustomStationBtn?.addEventListener("click", () => {
+    const idx = state.userStations.findIndex(u => u.id === state.stationId);
+    if (idx < 0) return;
+    state.userStations.splice(idx, 1);
+    persistUserStations(state.userStations);
+    state.stationId = GROUND_STATIONS[0].id;
+    refreshStationSelectOptions();
+    recomputeAll({ commitValues: false, recomputePasses: true });
+    syncUrlWithState();
+  });
 
   // Mission Timeline Transport, Scrubber & Arbitrary Epoch Picker
   els.stepBack15Btn?.addEventListener("click", () => {
@@ -1287,8 +1506,12 @@ function setupControls() {
     recomputeAll({ commitValues: false, recomputePasses: true });
   });
 
-  // Pass Table Row Click -> Instant Jump to Pass TCA & Highlight on Polar Skyplot
+  // Pass Table Row Click -> Instant Jump to Pass TCA & Highlight on Polar Skyplot (or re-enable station)
   els.passTableBody?.addEventListener("click", e => {
+    if (e.target.closest("[data-enable-station]")) {
+      setStationEnabledUI(true);
+      return;
+    }
     const row = e.target.closest("[data-pass-idx]");
     if (!row) return;
     const idx = Number(row.dataset.passIdx);
@@ -1297,6 +1520,7 @@ function setupControls() {
     state.selectedPassIndex = idx;
     seekSimulationToElapsedSec((targetPass.tcaUtcMs - state.epochUtcMs) / 1000, { refreshTrack: true });
     renderPassTable(getActiveStation());
+    markDirty({ skyplot: true });
     drawSkyplotView();
   });
 
@@ -1557,6 +1781,7 @@ function setupControls() {
 
   els.showTransferToggle.addEventListener("change", e => {
     state.showTransfer3d = e.target.checked;
+    markDirty({ view3d: true });
   });
 
   els.walkerSelect.addEventListener("change", e => {
@@ -1571,11 +1796,19 @@ function setupControls() {
 
   els.stationSelect.addEventListener("change", e => {
     state.stationId = e.target.value;
-    recomputePassesAndRender();
-    updateTelemetryUI(state.orbitResult);
+    syncCustomStationEditorFromActive();
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      recomputePassesAndRender();
+      updateTelemetryUI(state.orbitResult);
+    }
+    markDirty({ all: true });
     syncUrlWithState();
   });
-  els.refreshPassesBtn.addEventListener("click", () => recomputePassesAndRender());
+  els.refreshPassesBtn.addEventListener("click", () => {
+    if (!state.stationEnabled) setStationEnabledUI(true);
+    else recomputePassesAndRender();
+  });
 
   els.modeAltBtn.addEventListener("click", () => {
     setModeUI("altitudes");
@@ -1614,6 +1847,7 @@ function setupControls() {
     if (webglCtrl && state.orbitResult) {
       webglCtrl.resetCamera(state.orbitResult, state.showTransfer3d);
     }
+    markDirty({ view3d: true });
   };
   els.resetCamBtn.addEventListener("click", resetCamera);
 
@@ -1633,6 +1867,7 @@ function setupControls() {
     state.camera.lastY = e.clientY;
     state.camera.yaw += dx * 0.0075;
     state.camera.pitch = Math.max(-1.45, Math.min(1.45, state.camera.pitch + dy * 0.0075));
+    markDirty({ view3d: true });
   });
   c3d.addEventListener("pointerup", () => {
     state.camera.dragging = false;
@@ -1646,6 +1881,7 @@ function setupControls() {
       e.preventDefault();
       const factor = e.deltaY > 0 ? 0.92 : 1.09;
       state.camera.zoom = Math.max(0.45, Math.min(2.8, state.camera.zoom * factor));
+      markDirty({ view3d: true });
     },
     { passive: false }
   );
@@ -1654,21 +1890,27 @@ function setupControls() {
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       state.camera.yaw -= step;
+      markDirty({ view3d: true });
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
       state.camera.yaw += step;
+      markDirty({ view3d: true });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       state.camera.pitch = Math.min(1.45, state.camera.pitch + step);
+      markDirty({ view3d: true });
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       state.camera.pitch = Math.max(-1.45, state.camera.pitch - step);
+      markDirty({ view3d: true });
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();
       state.camera.zoom = Math.min(2.8, state.camera.zoom * 1.1);
+      markDirty({ view3d: true });
     } else if (e.key === "-" || e.key === "_") {
       e.preventDefault();
       state.camera.zoom = Math.max(0.45, state.camera.zoom * 0.9);
+      markDirty({ view3d: true });
     } else if (e.key === "0") {
       e.preventDefault();
       resetCamera();
@@ -1699,7 +1941,11 @@ function setupControls() {
       }
     }
 
+    const prevHadHover = Boolean(state.hoverTrackPoint);
     state.hoverTrackPoint = best;
+    if (Boolean(best) || prevHadHover) {
+      markDirty({ map2d: true });
+    }
     if (best) {
       const latDir = best.latDeg >= 0 ? "N" : "S";
       const lonDir = best.lonDeg >= 0 ? "E" : "W";
@@ -1718,6 +1964,7 @@ function setupControls() {
   });
 
   gCanvas.addEventListener("pointerleave", () => {
+    if (state.hoverTrackPoint) markDirty({ map2d: true });
     state.hoverTrackPoint = null;
     els.groundTrackTooltip.classList.add("hidden");
   });
@@ -1729,23 +1976,26 @@ function setupControls() {
     const W = rect.width || 720;
     const H = rect.height || 440;
 
-    // 1) Check if user clicked near any of the 6 preset Chinese ground stations
-    for (const gs of GROUND_STATIONS) {
-      const [gx, gy] = lonLatToXY(gs.lonDeg, gs.latDeg, W, H);
-      if ((gx - mx) * (gx - mx) + (gy - my) * (gy - my) <= 13 * 13) {
-        state.stationId = gs.id;
-        setPickStationMode(false);
-        refreshStationSelectOptions();
-        recomputePassesAndRender();
-        updateTelemetryUI(state.orbitResult);
-        syncUrlWithState();
-        return;
+    // 1) When station layer is enabled, clicking near any preset or saved user station switches to it
+    if (state.stationEnabled && !state.pickStationArmed) {
+      const clickableStations = [...GROUND_STATIONS, ...state.userStations];
+      for (const gs of clickableStations) {
+        const [gx, gy] = lonLatToXY(gs.lonDeg, gs.latDeg, W, H);
+        if ((gx - mx) * (gx - mx) + (gy - my) * (gy - my) <= 13 * 13) {
+          state.stationId = gs.id;
+          refreshStationSelectOptions();
+          if (state.orbitResult) updateEnvironmentAtSimTime(state.orbitResult);
+          recomputePassesAndRender();
+          if (state.orbitResult) updateTelemetryUI(state.orbitResult);
+          markDirty({ all: true });
+          syncUrlWithState();
+          return;
+        }
       }
     }
 
-    // 2) Place custom station when pickStationArmed OR desktop Alt/double-click/mouse click with no touch accidental scroll
-    if (state.pickStationArmed || e.pointerType === "mouse" || e.detail >= 2) {
-      if (!state.pickStationArmed && e.pointerType !== "mouse") return;
+    // 2) Place map-picked custom station ONLY when explicitly armed (`📍 图上选站`) or holding Alt key (prevents accidental misclicks!)
+    if (state.pickStationArmed || e.altKey) {
       const lonDeg = (mx / W) * 360 - 180;
       const latDeg = 90 - (my / H) * 180;
       state.customStation = {
@@ -1756,10 +2006,15 @@ function setupControls() {
         altKm: 0.05
       };
       state.stationId = "custom";
+      state.stationEnabled = true;
+      localStorage.setItem("orbit_station_enabled", "1");
+      syncStationToggleButtonsUI();
       setPickStationMode(false);
       refreshStationSelectOptions();
+      if (state.orbitResult) updateEnvironmentAtSimTime(state.orbitResult);
       recomputePassesAndRender();
-      updateTelemetryUI(state.orbitResult);
+      if (state.orbitResult) updateTelemetryUI(state.orbitResult);
+      markDirty({ all: true });
       syncUrlWithState();
     }
   });
@@ -1778,6 +2033,7 @@ function setupControls() {
     const idx = Math.round(frac * (samples.length - 1));
     const item = samples[idx];
     state.hoverProfileSample = { ...item, frac };
+    markDirty({ profile: true });
     els.profileTooltip.classList.remove("hidden");
     els.profileTooltip.textContent =
       `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
@@ -1787,6 +2043,7 @@ function setupControls() {
     els.profileTooltip.style.top = "10px";
   });
   pCanvas.addEventListener("pointerleave", () => {
+    if (state.hoverProfileSample) markDirty({ profile: true });
     state.hoverProfileSample = null;
     els.profileTooltip.classList.add("hidden");
   });
@@ -1827,17 +2084,14 @@ function getSecondaryOrbitRingEci(sat, simUtcMs) {
 
 function updateEnvironmentAtSimTime(res) {
   const simUtcMs = getSimUtcMs();
-  const station = getActiveStation();
+  const station = state.stationEnabled ? getActiveStation() : null;
   state.gmstRad = computeGMST(simUtcMs);
   state.sunInfo = computeSunPositionECI(simUtcMs, state.gmstRad);
   res.instantaneous.subSatellite = eciToSubsatellitePoint(res.instantaneous.rEciKm, state.gmstRad);
   state.shadowInfo = evaluateSolarEclipse(res.instantaneous.rEciKm, state.sunInfo.rSunEciKm);
-  state.stationLook = computeTopocentricLookAngles(
-    res.instantaneous.rEciKm,
-    state.gmstRad,
-    station,
-    state.minElevationDeg
-  );
+  state.stationLook = station
+    ? computeTopocentricLookAngles(res.instantaneous.rEciKm, state.gmstRad, station, state.minElevationDeg)
+    : null;
   state.constellationData = generateWalkerConstellation(
     res,
     getActiveWalkerConfig(),
@@ -1873,10 +2127,10 @@ function updateEnvironmentAtSimTime(res) {
           latDeg: sub.latDeg,
           lonDeg: sub.lonDeg,
           altKm: sub.altKm,
-          rangeKm: isl.distanceKm,
+          rangeKm: isl.rangeKm,
           relSpeedKmS,
           islUnobstructed: isl.unobstructed,
-          tangentAltKm: isl.minAltitudeKm,
+          tangentAltKm: isl.minTangentAltKm,
           orbitRingEciKm: ring,
           orbitSig: sig
         });
@@ -1892,6 +2146,13 @@ function updateEnvironmentAtSimTime(res) {
 
 function recomputePassesAndRender() {
   if (!state.orbitResult) return;
+  if (!state.stationEnabled) {
+    state.passes = [];
+    renderPassTable(null);
+    markDirty({ skyplot: true });
+    drawSkyplotView();
+    return;
+  }
   const station = getActiveStation();
   const simMs = getSimUtcMs();
   state.passes =
@@ -1912,6 +2173,7 @@ function recomputePassesAndRender() {
     state.selectedPassIndex = 0;
   }
   renderPassTable(station);
+  markDirty({ skyplot: true });
   drawSkyplotView();
 }
 
@@ -1919,6 +2181,13 @@ function renderPassTable(station) {
   const tz = getTzLabel();
   setTextIfChanged(els.passColAos, `入境 AOS (${tz})`);
   setTextIfChanged(els.passColLos, `出境 LOS (${tz})`);
+
+  if (!state.stationEnabled || !station) {
+    setTextIfChanged(els.passStationSubtitle, "地面测控站已关闭（纯轨道净空模式）· 不绘制测站与通信视场锥");
+    els.passTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:18px 8px;">当前已关闭地面测控站显示与过境轮询 &nbsp;<button type="button" data-enable-station="1" class="btn-small active">📡 重新开启地面测控站</button></td></tr>`;
+    return;
+  }
+
   setTextIfChanged(
     els.passStationSubtitle,
     `测站：${station.name} (${fmt(station.latDeg, 2)}°, ${fmt(station.lonDeg, 2)}°) · 仰角 ≥ ${Math.round(
@@ -1996,6 +2265,7 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
   if (recomputePasses) {
     recomputePassesAndRender();
   }
+  markDirty({ all: true });
   updateTelemetryUI(res);
 }
 
@@ -2165,25 +2435,25 @@ function updateTelemetryUI(res) {
 
 function renderActive3DView() {
   if (state.renderEngine === "webgl" && webglCtrl) {
-    webglCtrl.render({
+    return webglCtrl.render({
       theme: state.theme,
       orbitResult: state.orbitResult,
       gmstRad: state.gmstRad,
       sunInfo: state.sunInfo,
-      station: getActiveStation(),
-      stationLook: state.stationLook,
+      station: state.stationEnabled ? getActiveStation() : null,
+      stationLook: state.stationEnabled ? state.stationLook : null,
       minElevationDeg: state.minElevationDeg,
       showTransfer: state.showTransfer3d,
       showMotionTrail: state.showMotionTrail,
       showUmbraCone: state.showUmbraCone,
-      showStationCone: state.showStationCone,
+      showStationCone: state.stationEnabled && state.showStationCone,
       showAngleGizmos: state.showAngleGizmos,
       constellationData: state.constellationData,
       secondarySatellites: state.secondarySatellites
     });
-  } else {
-    drawFallbackCanvas3D();
   }
+  drawFallbackCanvas3D();
+  return false;
 }
 
 function project3D([x, y, z], cam, width, height, scale, camDistKm) {
@@ -2352,9 +2622,12 @@ function drawGroundTrackMap() {
     orbitResult: state.orbitResult,
     groundTrack: state.groundTrack,
     sunInfo: state.sunInfo,
-    activeStation: getActiveStation(),
-    stationLook: state.stationLook,
+    stationEnabled: state.stationEnabled,
+    activeStation: state.stationEnabled ? getActiveStation() : null,
+    extraStations: state.userStations,
+    stationLook: state.stationEnabled ? state.stationLook : null,
     minElevationDeg: state.minElevationDeg,
+    showFootprint: state.showFootprint2d,
     constellationData: state.constellationData,
     secondarySatellites: state.secondarySatellites,
     hoverTrackPoint: state.hoverTrackPoint
@@ -2375,12 +2648,15 @@ function drawSkyplotView() {
   const selPass = state.passes[state.selectedPassIndex] || state.passes[0] || null;
   drawPolarSkyplot(els.skyplotCanvas, prepareHiDPICanvas, {
     theme: state.theme,
+    stationEnabled: state.stationEnabled,
     selectedPass: selPass,
     currentLook: state.stationLook,
     minElevationDeg: state.minElevationDeg
   });
   if (els.skyplotCaption) {
-    const caption = selPass
+    const caption = !state.stationEnabled
+      ? "纯轨道净空模式 (测站关闭)"
+      : selPass
       ? `过境 #${(state.passes.indexOf(selPass) + 1) || 1} · 峰值 ${fmt(selPass.maxElevationDeg, 1)}°${
           selPass.opticalVisible ? " 🌟" : ""
         }`
@@ -2476,13 +2752,38 @@ function animate(nowMs) {
       updateTelemetryUI(res);
       state.lastTelemetryUiMs = nowMs;
     }
+
+    dirty.view3d = true;
+    dirty.map2d = true;
+    if (nowMs - dirty.lastChartAnimMs > 150) {
+      dirty.profile = true;
+      if (state.stationEnabled) dirty.skyplot = true;
+      dirty.lastChartAnimMs = nowMs;
+    }
   }
 
   if (!document.hidden) {
-    renderActive3DView();
-    drawGroundTrackMap();
-    drawOrbitProfileChart();
-    drawSkyplotView();
+    if (dirty.view3d || dirty.dampingFramesLeft > 0) {
+      const camMoved = renderActive3DView();
+      dirty.view3d = false;
+      if (camMoved) {
+        dirty.dampingFramesLeft = Math.max(dirty.dampingFramesLeft - 1, 1);
+      } else if (dirty.dampingFramesLeft > 0) {
+        dirty.dampingFramesLeft -= 1;
+      }
+    }
+    if (dirty.map2d) {
+      drawGroundTrackMap();
+      dirty.map2d = false;
+    }
+    if (dirty.profile) {
+      drawOrbitProfileChart();
+      dirty.profile = false;
+    }
+    if (dirty.skyplot) {
+      drawSkyplotView();
+      dirty.skyplot = false;
+    }
   }
   requestAnimationFrame(animate);
 }

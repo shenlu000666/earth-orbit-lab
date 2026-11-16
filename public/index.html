@@ -392,33 +392,99 @@
         <section class="panel-section">
           <div class="section-header">
             <h2>地面测控站配置</h2>
-            <button
-              type="button"
-              id="pickMapStationBtn"
-              class="btn-small"
-              title="开启后点击右侧 2D 地图任意坐标即可放置自定义地面站（避免触屏滑动误触）"
-            >
-              📍 图上取点选站
-            </button>
-          </div>
-
-          <div class="field">
-            <label for="stationSelect">当前测控地面站（点击 2D 地图台站锚点也可直接切换）</label>
-            <select id="stationSelect" class="select-full"></select>
-          </div>
-
-          <div class="field">
-            <div class="field-top">
-              <label for="minElevation">最低通信仰角门限 ε<sub>min</sub></label>
-              <div class="num-wrap">
-                <input type="number" id="minElevation" min="0" max="45" step="1" value="10" />
-                <span>°</span>
-              </div>
+            <div class="inline-row">
+              <button
+                type="button"
+                id="toggleStationMasterBtn"
+                class="btn-small active"
+                aria-pressed="true"
+                title="一键开启或彻底关闭全部 3D/2D 地面测控站显示与过境计算（纯轨道净空视图）"
+              >
+                📡 测站开启
+              </button>
+              <button
+                type="button"
+                id="pickMapStationBtn"
+                class="btn-small"
+                title="开启后点击右侧 2D 地图任意坐标即可放置自定义地面站（或按住 Alt 点击地图）"
+              >
+                📍 图上选站
+              </button>
             </div>
-            <input type="range" id="minElevationRange" min="0" max="45" step="1" value="10" />
           </div>
 
-          <div id="stationLiveReadout" class="station-readout">测站实时视线计算中…</div>
+          <div id="stationOffBanner" class="station-off-banner hidden" role="status">
+            <span>当前为<strong>纯轨道净空模式</strong>：3D/2D 测站图标、视场锥与过境轮询已全部关闭。</span>
+            <button type="button" id="enableStationBannerBtn" class="btn-small active">恢复开启</button>
+          </div>
+
+          <div id="stationControlsBody" class="input-group-stack">
+            <div class="field">
+              <label for="stationSelect">当前测控地面站（点击 2D 地图台站圆点可直接切换）</label>
+              <select id="stationSelect" class="select-full"></select>
+            </div>
+
+            <details id="customStationDetails" class="custom-station-box">
+              <summary>⚙ 自定义测控站精确经纬度编辑 / 保存新站</summary>
+              <div class="custom-station-form">
+                <div class="field-top">
+                  <label for="customStName">自定义站名</label>
+                  <input
+                    type="text"
+                    id="customStName"
+                    class="text-input-compact"
+                    maxlength="18"
+                    placeholder="如：远望测量船"
+                    value="自定义地面站"
+                  />
+                </div>
+                <div class="custom-coord-grid">
+                  <div class="field-top">
+                    <label for="customStLat">纬度 (°N)</label>
+                    <div class="num-wrap">
+                      <input type="number" id="customStLat" min="-89.5" max="89.5" step="0.01" value="31.23" />
+                      <span>°</span>
+                    </div>
+                  </div>
+                  <div class="field-top">
+                    <label for="customStLon">经度 (°E)</label>
+                    <div class="num-wrap">
+                      <input type="number" id="customStLon" min="-180" max="180" step="0.01" value="121.47" />
+                      <span>°</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="field-top">
+                  <label for="customStAlt">测站海拔高程</label>
+                  <div class="num-wrap">
+                    <input type="number" id="customStAlt" min="0" max="10" step="0.01" value="0.02" />
+                    <span>km</span>
+                  </div>
+                </div>
+                <div class="inline-row">
+                  <button type="button" id="saveCustomStationBtn" class="btn-small active" style="flex:1;">
+                    💾 保存并启用该测站
+                  </button>
+                  <button type="button" id="deleteCustomStationBtn" class="btn-small btn-danger hidden">
+                    🗑 删除
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <div class="field">
+              <div class="field-top">
+                <label for="minElevation">最低通信仰角门限 ε<sub>min</sub></label>
+                <div class="num-wrap">
+                  <input type="number" id="minElevation" min="0" max="45" step="1" value="10" />
+                  <span>°</span>
+                </div>
+              </div>
+              <input type="range" id="minElevationRange" min="0" max="45" step="1" value="10" />
+            </div>
+
+            <div id="stationLiveReadout" class="station-readout">测站实时视线计算中…</div>
+          </div>
         </section>
 
         <section class="panel-section">
@@ -600,7 +666,7 @@
           <div class="viz-header">
             <div>
               <h2>WGS-84 星下点轨迹、晨昏线与测站覆盖图</h2>
-              <span id="mapHintText" class="hint">离屏硬件加速底图 · 悬停拾取星下点 · 点击国内测站圆点快速切换</span>
+              <span id="mapHintText" class="hint">离屏加速底图 · 悬停拾取星下点 · 点击台站切换（Alt+点击或点「图上选站」自选坐标）</span>
             </div>
             <div id="subSatReadout" class="subsat-pill">Lat 0.00° · Lon 0.00°</div>
           </div>
@@ -613,11 +679,31 @@
               aria-label="二维世界地图星下点轨迹、昼夜晨昏线与地面测控站覆盖画布"
             ></canvas>
             <div id="groundTrackTooltip" class="map-tooltip hidden" role="tooltip"></div>
-            <div class="canvas-legend">
-              <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
-              <span><i class="dot dot-footprint"></i>有效通信圈 (≥ε<sub>min</sub>)</span>
-              <span><i class="dot dot-station"></i>地面测控站</span>
-              <span><i class="dot dot-night"></i>夜半球晨昏线</span>
+            <div class="canvas-legend canvas-legend-split">
+              <div class="legend-items">
+                <span><i class="dot dot-track"></i>星下点轨迹 (2.2 圈)</span>
+                <span><i class="dot dot-footprint"></i>有效通信圈 (≥ε<sub>min</sub>)</span>
+                <span><i class="dot dot-station"></i>地面测控站</span>
+                <span><i class="dot dot-night"></i>夜半球晨昏线</span>
+              </div>
+              <div class="layer-pills" aria-label="二维地图图层开关">
+                <button
+                  type="button"
+                  id="toggleStationQuickBtn"
+                  class="chip-btn active"
+                  title="一键开启/关闭全部 3D 与 2D 地面测控站（切换纯轨道净空模式）"
+                >
+                  地面测站
+                </button>
+                <button
+                  type="button"
+                  id="toggleFootprintBtn"
+                  class="chip-btn active"
+                  title="开启/关闭卫星星下点通信覆盖圆包络"
+                >
+                  覆盖足迹圈
+                </button>
+              </div>
             </div>
           </div>
         </div>

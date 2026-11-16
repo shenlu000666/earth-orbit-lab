@@ -403,3 +403,22 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   assert.ok(ogSvg.includes('width="1200" height="630"'));
   assert.ok(ogSvg.includes("500 × 1200 km"));
 });
+
+test("V4-P0: Pure-orbit station-disabled mode (station=null) & unified ISL rangeKm/distanceKm fields", () => {
+  const geo = calculateOrbit(PRESET_ORBITS.find(p => p.id === "meo-nav"));
+  const pureWalker = generateWalkerConstellation(
+    geo,
+    { totalSats: 24, planes: 3, phasing: 1 },
+    0.5,
+    null,
+    10
+  );
+  assert.equal(pureWalker.satellites.length, 24);
+  assert.equal(pureWalker.visibleAtStationCount, 0);
+  assert.ok(pureWalker.satellites.every(s => s.visible === false));
+
+  const los = checkEarthLineOfSight([7000, 0, 0], [0, 7000, 0], 50);
+  assert.ok(Math.abs(los.rangeKm - Math.SQRT2 * 7000) < 1e-6);
+  assert.equal(los.rangeKm, los.distanceKm);
+  assert.equal(los.minTangentAltKm, los.minAltitudeKm);
+});

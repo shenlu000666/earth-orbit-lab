@@ -167,6 +167,7 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
  */
 export function drawPolarSkyplot(canvas, prepareHiDPICanvas, {
   theme = "dark",
+  stationEnabled = true,
   selectedPass = null,
   currentLook = null,
   minElevationDeg = 10
@@ -180,6 +181,25 @@ export function drawPolarSkyplot(canvas, prepareHiDPICanvas, {
   const cx = W * 0.5;
   const cy = H * 0.52;
   const R = Math.max(36, Math.min(W, H) * 0.41);
+
+  if (!stationEnabled) {
+    ctx.strokeStyle = pal.skyRing;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = pal.axisLabel;
+    ctx.font = "bold 11px 'JetBrains Mono', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("地面测站已关闭", cx, cy - 3);
+    ctx.font = "10px sans-serif";
+    ctx.fillText("纯轨道净空模式", cx, cy + 14);
+    ctx.textAlign = "left";
+    return;
+  }
 
   const azElToXY = (azDeg, elDeg) => {
     const r = R * (1 - Math.max(0, Math.min(90, elDeg)) / 90);
