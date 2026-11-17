@@ -204,30 +204,31 @@ body {
 
 /* ==========================================================================
    APPLE LIQUID GLASS × HUAWEI IMMERSIVE LIGHT DUAL VISUAL ENGINE
-   - `body[data-fx="liquid"]`: Crystal 22% translucency, 3D curved meniscus bevel,
-     diagonal glass sheen, border-box chromatic dispersion rim & frosted inner capsules
+   - `body[data-fx="liquid"]`: Smoked-sapphire crystal translucency, 3D curved
+     meniscus bevel, diagonal glass sheen, chromatic dispersion rim & frosted capsules
    - `body[data-fx="minimal"]`: Zero-blur crisp matte flat surfaces & instant 0ms response
    ========================================================================== */
 [data-theme="dark"] body[data-fx="liquid"] {
   --radius: 18px;
-  --bg-topbar: rgba(14, 28, 54, 0.24);
-  --bg-panel: rgba(16, 32, 60, 0.18);
+  --bg-topbar: rgba(10, 22, 44, 0.34);
+  --bg-panel: rgba(8, 19, 38, 0.34);
   --bg-card: rgba(255, 255, 255, 0.068);
   --bg-input: rgba(255, 255, 255, 0.055);
-  --bg-dropdown: rgba(14, 27, 52, 0.36);
-  --bg-legend: rgba(12, 24, 46, 0.32);
-  --border: rgba(255, 255, 255, 0.18);
+  --bg-dropdown: rgba(8, 18, 36, 0.60);
+  --bg-legend: rgba(10, 22, 44, 0.38);
+  --border: rgba(255, 255, 255, 0.20);
   --border-subtle: rgba(255, 255, 255, 0.11);
+  --text-muted: #a3b6d1;
 }
 
 [data-theme="paper"] body[data-fx="liquid"] {
   --radius: 18px;
-  --bg-topbar: rgba(255, 255, 255, 0.48);
-  --bg-panel: rgba(255, 255, 255, 0.42);
-  --bg-card: rgba(255, 255, 255, 0.52);
-  --bg-input: rgba(255, 255, 255, 0.62);
-  --bg-dropdown: rgba(255, 255, 255, 0.58);
-  --border: rgba(255, 255, 255, 0.75);
+  --bg-topbar: rgba(255, 255, 255, 0.56);
+  --bg-panel: rgba(255, 255, 255, 0.54);
+  --bg-card: rgba(255, 255, 255, 0.58);
+  --bg-input: rgba(255, 255, 255, 0.68);
+  --bg-dropdown: rgba(255, 255, 255, 0.72);
+  --border: rgba(255, 255, 255, 0.85);
 }
 
 .panel {
@@ -235,8 +236,8 @@ body {
   background-color: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(28px) saturate(215%) brightness(1.1);
-  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.1);
+  backdrop-filter: blur(28px) saturate(215%) brightness(1.06);
+  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.06);
   box-shadow: var(--shadow-panel);
   transition:
     border-color 0.25s ease,
@@ -247,92 +248,84 @@ body {
 
 [data-theme="dark"] body[data-fx="liquid"] .panel,
 [data-theme="dark"] body[data-fx="liquid"] .viz-header-3d {
-  background-color: transparent;
-  border: 1.2px solid transparent;
-  background-clip: padding-box, padding-box, padding-box, border-box;
-  background-origin: padding-box, padding-box, padding-box, border-box;
+  background-color: rgba(8, 19, 38, 0.34);
+  border-width: 1px;
+  border-style: solid;
+  border-top-color: rgba(255, 255, 255, 0.72);
+  border-left-color: rgba(255, 255, 255, 0.44);
+  border-right-color: rgba(125, 211, 252, 0.38);
+  border-bottom-color: rgba(167, 139, 250, 0.42);
   background-image:
     radial-gradient(
       270px circle at var(--mx, -600px) var(--my, -600px),
-      rgba(255, 255, 255, 0.20),
-      rgba(125, 211, 252, 0.10) 38%,
+      rgba(255, 255, 255, 0.16),
+      rgba(125, 211, 252, 0.09) 38%,
       transparent 70%
     ),
     linear-gradient(
-      132deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.06) 24%,
-      rgba(255, 255, 255, 0.0) 46%,
-      rgba(56, 189, 248, 0.08) 84%,
-      rgba(196, 181, 253, 0.14) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(32, 58, 98, 0.24) 0%,
-      rgba(10, 22, 44, 0.30) 100%
-    ),
-    linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.86) 0%,
-      rgba(186, 230, 253, 0.32) 26%,
-      rgba(125, 211, 252, 0.12) 54%,
-      rgba(167, 139, 250, 0.52) 82%,
-      rgba(125, 211, 252, 0.80) 100%
+      rgba(255, 255, 255, 0.13) 0%,
+      rgba(255, 255, 255, 0.03) 25%,
+      rgba(255, 255, 255, 0.0) 50%,
+      rgba(56, 189, 248, 0.07) 84%,
+      rgba(167, 139, 250, 0.12) 100%
     );
-  backdrop-filter: blur(28px) saturate(215%) brightness(1.12);
-  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.12);
+  backdrop-filter: blur(28px) saturate(215%) brightness(1.06);
+  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.06);
   box-shadow:
-    inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.62),
-    inset 1px 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 14px 26px -12px rgba(255, 255, 255, 0.16),
+    inset 0 1.5px 0.5px 0 rgba(255, 255, 255, 0.62),
+    inset 1px 0 0.5px 0 rgba(255, 255, 255, 0.26),
+    inset 0 12px 24px -12px rgba(255, 255, 255, 0.16),
     inset 0 -10px 22px -10px rgba(56, 189, 248, 0.24),
-    0 24px 52px -12px rgba(0, 0, 0, 0.54);
+    0 24px 52px -12px rgba(0, 0, 0, 0.58);
 }
 
 [data-theme="dark"] body[data-fx="liquid"] .card-center-popover,
 [data-theme="dark"] body[data-fx="liquid"] .dropdown-menu,
 [data-theme="dark"] body[data-fx="liquid"] .cmd-modal,
 [data-theme="dark"] body[data-fx="liquid"][data-layout="hud"] .analysis-drawer-body {
-  background-color: rgba(12, 24, 46, 0.42);
-  backdrop-filter: blur(36px) saturate(220%) brightness(1.1);
-  -webkit-backdrop-filter: blur(36px) saturate(220%) brightness(1.1);
+  background-color: rgba(8, 18, 36, 0.60);
+  backdrop-filter: blur(36px) saturate(215%) brightness(1.05);
+  -webkit-backdrop-filter: blur(36px) saturate(215%) brightness(1.05);
 }
 
 [data-theme="paper"] body[data-fx="liquid"] .panel,
 [data-theme="paper"] body[data-fx="liquid"] .viz-header-3d {
-  background-color: transparent;
-  border: 1.2px solid transparent;
-  background-clip: padding-box, padding-box, padding-box, border-box;
-  background-origin: padding-box, padding-box, padding-box, border-box;
+  background-color: rgba(255, 255, 255, 0.54);
+  border-width: 1px;
+  border-style: solid;
+  border-top-color: rgba(255, 255, 255, 0.98);
+  border-left-color: rgba(255, 255, 255, 0.88);
+  border-right-color: rgba(125, 211, 252, 0.52);
+  border-bottom-color: rgba(56, 189, 248, 0.46);
   background-image:
     radial-gradient(
       270px circle at var(--mx, -600px) var(--my, -600px),
-      rgba(2, 132, 199, 0.13),
+      rgba(2, 132, 199, 0.12),
       transparent 70%
     ),
     linear-gradient(
-      132deg,
-      rgba(255, 255, 255, 0.72) 0%,
-      rgba(255, 255, 255, 0.28) 45%,
-      rgba(224, 242, 254, 0.46) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.44) 0%,
-      rgba(240, 248, 255, 0.38) 100%
-    ),
-    linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.98) 0%,
-      rgba(186, 230, 253, 0.65) 45%,
-      rgba(56, 189, 248, 0.55) 100%
+      rgba(255, 255, 255, 0.55) 0%,
+      rgba(255, 255, 255, 0.14) 48%,
+      rgba(224, 242, 254, 0.36) 100%
     );
   backdrop-filter: blur(28px) saturate(195%);
   -webkit-backdrop-filter: blur(28px) saturate(195%);
   box-shadow:
     inset 0 2px 1px 0 rgba(255, 255, 255, 0.98),
+    inset 1px 0 0.5px 0 rgba(255, 255, 255, 0.72),
     inset 0 -8px 18px -8px rgba(2, 132, 199, 0.12),
     0 18px 42px -10px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="paper"] body[data-fx="liquid"] .card-center-popover,
+[data-theme="paper"] body[data-fx="liquid"] .dropdown-menu,
+[data-theme="paper"] body[data-fx="liquid"] .cmd-modal,
+[data-theme="paper"] body[data-fx="liquid"][data-layout="hud"] .analysis-drawer-body {
+  background-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(36px) saturate(195%);
+  -webkit-backdrop-filter: blur(36px) saturate(195%);
 }
 
 /* Frosted Inner Glass Sub-Capsules (visionOS / iOS Control Center Inner Tiles) */
