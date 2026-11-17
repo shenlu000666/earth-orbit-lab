@@ -44,6 +44,31 @@ import {
   exportAcademicVectorSVG,
   exportCompositeSnapshotPNG
 } from "./modules/exporters.js";
+import {
+  WORKSPACE_CARDS,
+  ANALYSIS_CARD_IDS,
+  CARD_SCENE_PRESETS,
+  normalizeVisualFxMode,
+  normalizeCardVisibility,
+  countActiveCards
+} from "./modules/cards-config.js";
+
+function loadSavedCardVisibility() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("orbit_visible_cards") || "null");
+    return normalizeCardVisibility(raw);
+  } catch {
+    return normalizeCardVisibility(null);
+  }
+}
+
+function persistCardVisibility(visMap) {
+  try {
+    localStorage.setItem("orbit_visible_cards", JSON.stringify(visMap));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const ALT_LOG_MIN = 100;
 const ALT_LOG_MAX = 400000;
@@ -79,7 +104,9 @@ function persistUserStations(list) {
 
 const state = {
   theme: localStorage.getItem("orbit_theme") === "paper" ? "paper" : "dark",
-  fxMode: localStorage.getItem("orbit_fx") === "minimal" ? "minimal" : "liquid",
+  fxMode: normalizeVisualFxMode(localStorage.getItem("orbit_fx")),
+  visibleCards: loadSavedCardVisibility(),
+  collapsedCards: {},
   layoutMode: localStorage.getItem("orbit_layout") === "split" ? "split" : "hud",
   leftDrawerCollapsed: false,
   pipExpanded: false,
@@ -173,6 +200,14 @@ const els = {
   eclipseLed: document.getElementById("eclipseLed"),
   regimeBadge: document.getElementById("regimeBadge"),
   edgeBadgeText: document.getElementById("edgeBadgeText"),
+  cardCenterWrap: document.getElementById("cardCenterWrap"),
+  cardCenterBtn: document.getElementById("cardCenterBtn"),
+  cardCountBadge: document.getElementById("cardCountBadge"),
+  cardCenterPopover: document.getElementById("cardCenterPopover"),
+  closeCardCenterBtn: document.getElementById("closeCardCenterBtn"),
+  cardScenePresetsBar: document.getElementById("cardScenePresetsBar"),
+  cardTogglesGrid: document.getElementById("cardTogglesGrid"),
+  pureCinemaRestoreBtn: document.getElementById("pureCinemaRestoreBtn"),
   fxModeBtn: document.getElementById("fxModeBtn"),
   fxModeLabel: document.getElementById("fxModeLabel"),
   layoutModeBtn: document.getElementById("layoutModeBtn"),
@@ -455,6 +490,214 @@ function applyFxModeUI(fx) {
   if (els.fxModeLabel) {
     els.fxModeLabel.textContent = isLiquid ? "流光特效" : "极简专注";
   }
+  document.querySelectorAll("[data-set-fx]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.setFx === state.fxMode);
+  });
+}
+
+function syncCardVisibilityUI({ animateCardId = null, autoOpenAnalysis = false } = {}) {
+  state.visibleCards = normalizeCardVisibility(state.visibleCards);
+  persistCardVisibility(state.visibleCards);
+
+  if (autoOpenAnalysis && state.layoutMode === "hud") {
+    state.analysisDrawerOpen = true;
+    els.analysisDrawerBody?.classList.remove("hud-collapsed");
+    document.body.classList.add("analysis-open");
+    els.toggleAnalysisDrawerBtn?.setAttribute("aria-expanded", "true");
+    if (els.analysisDrawerLabel) els.analysisDrawerLabel.textContent = "▼ 收起分析舱";
+  }
+
+  for (const def of WORKSPACE_CARDS) {
+    const isOn = Boolean(state.visibleCards[def.id]);
+    document.body.classList.toggle(`card-off-${def.id}`, !isOn);
+    const cardEl = document.querySelector(`[data-card-id="${def.id}"]`);
+    if (!cardEl) continue;
+
+    if (isOn) {
+      const wasHidden = cardEl.classList.contains("card-hidden");
+      cardEl.classList.remove("card-hidden", "card-closing");
+      if (wasHidden && animateCardId === def.id && state.fxMode === "liquid") {
+        cardEl.classList.remove("card-entering");
+        void cardEl.offsetWidth;
+        cardEl.classList.add("card-entering");
+      }
+    } else if (animateCardId === def.id && state.fxMode === "liquid" && !cardEl.classList.contains("card-hidden")) {
+      cardEl.classList.remove("card-entering");
+      cardEl.classList.add("card-closing");
+      setTimeout(() => {
+        if (!state.visibleCards[def.id]) {
+          cardEl.classList.remove("card-closing");
+          cardEl.classList.add("card-hidden");
+        }
+      }, 185);
+    } else {
+      cardEl.classList.remove("card-entering", "card-closing");
+      cardEl.classList.add("card-hidden");
+    }
+  }
+
+  // Auto-adapt 2-column analysis-grid when only 1 of profile / passRadar is visible
+  const analysisGrid = document.querySelector(".analysis-grid");
+  if (analysisGrid) {
+    const topAnalysisCount = (state.visibleCards.profile ? 1 : 0) + (state.visibleCards.passRadar ? 1 : 0);
+    analysisGrid.classList.toggle("single-col", topAnalysisCount === 1);
+    analysisGrid.classList.toggle("card-hidden", topAnalysisCount === 0);
+  }
+  const detailsGrid = document.querySelector(".details-grid");
+  if (detailsGrid) {
+    const detailCount =
+      (state.visibleCards.dynamics ? 1 : 0) +
+      (state.visibleCards.stateVec ? 1 : 0) +
+      (state.visibleCards.maneuver ? 1 : 0);
+    detailsGrid.classList.toggle("card-hidden", detailCount === 0);
+  }
+
+  const anyAnalysisOn = ANALYSIS_CARD_IDS.some(id => state.visibleCards[id]);
+  if (!anyAnalysisOn && state.layoutMode === "hud" && state.analysisDrawerOpen) {
+    state.analysisDrawerOpen = false;
+    els.analysisDrawerBody?.classList.add("hud-collapsed");
+    document.body.classList.remove("analysis-open");
+    els.toggleAnalysisDrawerBtn?.setAttribute("aria-expanded", "false");
+    if (els.analysisDrawerLabel) els.analysisDrawerLabel.textContent = "▲ 展开分析舱";
+  }
+
+  const activeCount = countActiveCards(state.visibleCards);
+  if (els.cardCountBadge) {
+    els.cardCountBadge.textContent = `${activeCount}/${WORKSPACE_CARDS.length}`;
+  }
+  els.pureCinemaRestoreBtn?.classList.toggle("hidden", activeCount > 1);
+  renderCardCenterUI();
+
+  markDirty({ all: true });
+  requestAnimationFrame(() => {
+    renderActive3DView();
+    if (state.visibleCards.map2d) drawGroundTrackMap();
+    if (state.visibleCards.profile) drawOrbitProfileChart();
+    if (state.visibleCards.passRadar) drawSkyplotView();
+  });
+}
+
+function renderCardCenterUI() {
+  if (els.cardScenePresetsBar) {
+    els.cardScenePresetsBar.innerHTML = CARD_SCENE_PRESETS.map(p => {
+      const matches = WORKSPACE_CARDS.every(c => Boolean(state.visibleCards[c.id]) === Boolean(p.cards[c.id]));
+      return `<button type="button" class="cc-preset-pill ${matches ? "active" : ""}" data-card-preset="${p.id}" title="${p.desc}">${p.label}</button>`;
+    }).join("");
+  }
+
+  if (els.cardTogglesGrid) {
+    els.cardTogglesGrid.innerHTML = WORKSPACE_CARDS.map(c => {
+      const isOn = Boolean(state.visibleCards[c.id]);
+      return `
+        <button type="button" class="cc-card-item ${isOn ? "on" : ""}" data-toggle-card="${c.id}" aria-pressed="${isOn}">
+          <div class="cc-card-meta">
+            <strong><svg class="ico"><use href="#i-${c.icon}"></use></svg><span>${c.title}</span></strong>
+            <small>${c.desc}</small>
+          </div>
+          <span class="cc-switch-pill" aria-hidden="true"></span>
+        </button>
+      `;
+    }).join("");
+  }
+}
+
+function applyCardScenePreset(presetId) {
+  const preset = CARD_SCENE_PRESETS.find(p => p.id === presetId);
+  if (!preset) return;
+  state.visibleCards = normalizeCardVisibility(preset.cards);
+  state.collapsedCards = {};
+  document.querySelectorAll(".card-unit.card-minimized").forEach(el => el.classList.remove("card-minimized"));
+  if (state.layoutMode === "hud") {
+    state.analysisDrawerOpen = Boolean(preset.analysisOpen);
+    els.analysisDrawerBody?.classList.toggle("hud-collapsed", !state.analysisDrawerOpen);
+    document.body.classList.toggle("analysis-open", state.analysisDrawerOpen);
+    els.toggleAnalysisDrawerBtn?.setAttribute("aria-expanded", String(state.analysisDrawerOpen));
+    if (els.analysisDrawerLabel) {
+      els.analysisDrawerLabel.textContent = state.analysisDrawerOpen ? "▼ 收起分析舱" : "▲ 展开分析舱";
+    }
+  }
+  syncCardVisibilityUI();
+  syncUrlWithState();
+}
+
+function setupCardCenter() {
+  renderCardCenterUI();
+
+  const togglePopover = forceOpen => {
+    if (!els.cardCenterPopover || !els.cardCenterBtn) return;
+    const willOpen = typeof forceOpen === "boolean" ? forceOpen : els.cardCenterPopover.classList.contains("hidden");
+    els.cardCenterPopover.classList.toggle("hidden", !willOpen);
+    els.cardCenterBtn.setAttribute("aria-expanded", String(willOpen));
+  };
+
+  els.cardCenterBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    togglePopover();
+  });
+  els.closeCardCenterBtn?.addEventListener("click", () => togglePopover(false));
+
+  els.pureCinemaRestoreBtn?.addEventListener("click", e => {
+    e.stopPropagation();
+    applyCardScenePreset("standard");
+  });
+
+  els.cardCenterPopover?.addEventListener("click", e => {
+    const fxBtn = e.target.closest("[data-set-fx]");
+    if (fxBtn) {
+      applyFxModeUI(fxBtn.dataset.setFx);
+      syncUrlWithState();
+      return;
+    }
+    const presetBtn = e.target.closest("[data-card-preset]");
+    if (presetBtn) {
+      applyCardScenePreset(presetBtn.dataset.cardPreset);
+      return;
+    }
+    const cardBtn = e.target.closest("[data-toggle-card]");
+    if (cardBtn) {
+      const id = cardBtn.dataset.toggleCard;
+      const nextVal = !state.visibleCards[id];
+      state.visibleCards[id] = nextVal;
+      const isDeepAnalysisCard = nextVal && ANALYSIS_CARD_IDS.includes(id);
+      syncCardVisibilityUI({ animateCardId: id, autoOpenAnalysis: isDeepAnalysisCard });
+      syncUrlWithState();
+    }
+  });
+
+  // Delegated per-card header collapse (`data-card-collapse`) & hide (`data-card-hide`)
+  document.addEventListener("click", e => {
+    if (els.cardCenterWrap && !els.cardCenterWrap.contains(e.target) && e.target !== els.pureCinemaRestoreBtn) {
+      els.cardCenterPopover?.classList.add("hidden");
+      els.cardCenterBtn?.setAttribute("aria-expanded", "false");
+    }
+
+    const collapseBtn = e.target.closest("[data-card-collapse]");
+    if (collapseBtn) {
+      const id = collapseBtn.dataset.cardCollapse;
+      const cardEl = document.querySelector(`[data-card-id="${id}"]`);
+      if (cardEl) {
+        const minimized = cardEl.classList.toggle("card-minimized");
+        state.collapsedCards[id] = minimized;
+        if (!minimized) {
+          markDirty({ all: true });
+          setTimeout(() => {
+            if (id === "map2d") drawGroundTrackMap();
+            if (id === "profile") drawOrbitProfileChart();
+            if (id === "passRadar") drawSkyplotView();
+          }, 220);
+        }
+      }
+      return;
+    }
+
+    const hideBtn = e.target.closest("[data-card-hide]");
+    if (hideBtn) {
+      const id = hideBtn.dataset.cardHide;
+      state.visibleCards[id] = false;
+      syncCardVisibilityUI({ animateCardId: id });
+      syncUrlWithState();
+    }
+  });
 }
 
 function setupImmersivePointerGlow() {
@@ -3828,15 +4071,15 @@ function animate(nowMs) {
       }
     }
     if (dirty.map2d) {
-      drawGroundTrackMap();
+      if (state.visibleCards.map2d && !state.collapsedCards.map2d) drawGroundTrackMap();
       dirty.map2d = false;
     }
     if (dirty.profile) {
-      drawOrbitProfileChart();
+      if (state.visibleCards.profile && !state.collapsedCards.profile) drawOrbitProfileChart();
       dirty.profile = false;
     }
     if (dirty.skyplot) {
-      drawSkyplotView();
+      if (state.visibleCards.passRadar && !state.collapsedCards.passRadar) drawSkyplotView();
       dirty.skyplot = false;
     }
   }
@@ -3898,6 +4141,8 @@ applyFxModeUI(state.fxMode);
 applyLayoutModeUI(state.layoutMode);
 applyThemeUI(state.theme);
 setupImmersivePointerGlow();
+setupCardCenter();
+syncCardVisibilityUI();
 initPresetsAndCatalogs();
 setupControls();
 setupCanvasObservers();

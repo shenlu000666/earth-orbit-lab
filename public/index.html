@@ -221,6 +221,57 @@
         </span>
       </div>
 
+      <div class="dropdown-wrap" id="cardCenterWrap">
+        <button
+          type="button"
+          id="cardCenterBtn"
+          class="btn-small btn-icon-label"
+          aria-expanded="false"
+          aria-haspopup="dialog"
+          title="打开万能卡片管理中心：自由开关/隐藏任意模块卡片与切换一键场景编排"
+        >
+          <svg class="ico"><use href="#i-cards"></use></svg>
+          <span>卡片中心</span>
+          <small id="cardCountBadge" class="card-count-pill">10/10</small>
+        </button>
+
+        <div id="cardCenterPopover" class="card-center-popover panel hidden" role="dialog" aria-label="空间万能卡片管理中心">
+          <div class="cc-head">
+            <div>
+              <strong>空间万能卡片与光影中心</strong>
+              <span class="hint">自由开关任意模块卡片 · 自动记忆布局</span>
+            </div>
+            <button type="button" id="closeCardCenterBtn" class="card-micro-btn" title="关闭面板" aria-label="关闭面板">
+              <svg class="ico"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+
+          <!-- Dual Visual Engine Selector -->
+          <div class="cc-fx-switch" role="group" aria-label="界面特效与极简风格切换">
+            <button type="button" class="cc-fx-card active" data-set-fx="liquid">
+              <div class="cc-fx-title">
+                <svg class="ico"><use href="#i-sparkle"></use></svg>
+                <span>流光特效风</span>
+              </div>
+              <small>液态玻璃高光棱边 · 触点流光 · 物理弹簧Q弹</small>
+            </button>
+            <button type="button" class="cc-fx-card" data-set-fx="minimal">
+              <div class="cc-fx-title">
+                <svg class="ico"><use href="#i-layout"></use></svg>
+                <span>极简专注风</span>
+              </div>
+              <small>零模糊哑光纯色 · 利落边框 · 瞬时零延迟响应</small>
+            </button>
+          </div>
+
+          <!-- 4 One-Click Scene Orchestration Presets -->
+          <div class="cc-presets-bar" id="cardScenePresetsBar" aria-label="卡片场景一键预设"></div>
+
+          <!-- 10 Individual Card Toggles -->
+          <div class="cc-cards-grid" id="cardTogglesGrid" role="group" aria-label="模块卡片独立显隐开关"></div>
+        </div>
+      </div>
+
       <button
         type="button"
         id="fxModeBtn"
@@ -312,8 +363,25 @@
 
   <main class="workspace">
     <!-- Left Tactical Mission Console -->
-    <aside id="leftCockpitPanel" class="panel panel-reticle controls-panel" aria-label="航天器轨道与测控工作台">
+    <aside id="leftCockpitPanel" class="panel panel-reticle controls-panel card-unit" data-card-id="console" aria-label="航天器轨道与测控工作台">
+      <div class="console-card-head">
+        <span class="console-card-title">
+          <svg class="ico"><use href="#i-sliders"></use></svg>
+          <span>任务参数控制卡</span>
+        </span>
+        <div class="card-micro-actions">
+          <button type="button" class="card-micro-btn" data-card-collapse="console" title="折叠或展开控制卡内容" aria-label="折叠任务参数控制卡">
+            <svg class="ico"><use href="#i-minus"></use></svg>
+          </button>
+          <button type="button" class="card-micro-btn" data-card-hide="console" title="隐藏任务参数控制卡（可在顶栏卡片中心重新开启）" aria-label="隐藏任务参数控制卡">
+            <svg class="ico"><use href="#i-close"></use></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-collapsible-body">
+        <div class="card-collapsible-inner">
       <div class="workbench-tabs" role="tablist" aria-label="控制工作台模块切换">
+        <span class="wb-tab-glider" aria-hidden="true"></span>
         <button
           type="button"
           id="wbTabOrbitBtn"
@@ -842,6 +910,8 @@
           <dl class="kv-list" id="dragSummaryList"></dl>
         </section>
       </div>
+        </div>
+      </div>
     </aside>
 
     <!-- Main Spatial Viewport & Floating HUD Stage -->
@@ -849,7 +919,7 @@
       <div class="viz-grid">
         <!-- Primary 3D Space Viewport (Full-Screen Unbounded in HUD Mode) -->
         <div id="vizCard3d" class="panel viz-card viz-card-3d">
-          <div class="viz-header viz-header-3d">
+          <div id="cameraPodCard" class="viz-header viz-header-3d card-unit" data-card-id="camera">
             <div class="viz-title-block">
               <h2 id="title3dFrame">三维地心惯性系轨道视图 · ECI 3D</h2>
               <span id="hint3dFrame" class="hint">拖拽旋转 · 滚轮缩放 · 悬停拾取空间目标</span>
@@ -886,6 +956,9 @@
               <button type="button" id="fullscreen3dBtn" class="btn-small btn-icon-label" title="全屏展开三维轨道座舱">
                 <svg class="ico"><use href="#i-expand"></use></svg>
                 <span id="fullscreen3dLabel">全屏</span>
+              </button>
+              <button type="button" class="card-micro-btn" data-card-hide="camera" title="隐藏三维视角控制卡（可在顶栏卡片中心恢复）" aria-label="隐藏三维视角控制卡">
+                <svg class="ico"><use href="#i-close"></use></svg>
               </button>
             </div>
           </div>
@@ -928,7 +1001,7 @@
         </div>
 
         <!-- Secondary 2D WGS-84 Ground Track (PiP Tactical Minimap in HUD Mode) -->
-        <div id="vizCard2d" class="panel panel-reticle viz-card viz-card-2d">
+        <div id="vizCard2d" class="panel panel-reticle viz-card viz-card-2d card-unit" data-card-id="map2d">
           <div class="viz-header viz-header-2d">
             <div class="viz-title-block">
               <h2>WGS-84 星下点与测站态势图</h2>
@@ -938,8 +1011,16 @@
               <div id="subSatReadout" class="subsat-pill">0.00°N · 0.00°E</div>
               <button type="button" id="pipSizeBtn" class="btn-small pip-only-btn" title="放大或还原画中画雷达地图尺寸">放大</button>
               <button type="button" id="pipCollapseBtn" class="btn-small pip-only-btn" title="折叠或展开二维星下点地图">收起</button>
+              <button type="button" class="card-micro-btn" data-card-collapse="map2d" title="折叠二维地图卡片内容" aria-label="折叠二维星下点地图卡">
+                <svg class="ico"><use href="#i-minus"></use></svg>
+              </button>
+              <button type="button" class="card-micro-btn" data-card-hide="map2d" title="隐藏二维星下点地图卡（可在卡片中心重新开启）" aria-label="隐藏二维星下点地图卡">
+                <svg class="ico"><use href="#i-close"></use></svg>
+              </button>
             </div>
           </div>
+          <div class="card-collapsible-body">
+            <div class="card-collapsible-inner">
           <div id="groundTrackWrap" class="canvas-wrap canvas-wrap-interactive">
             <canvas
               id="groundTrackCanvas"
@@ -962,13 +1043,15 @@
               </div>
             </div>
           </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Bottom SpaceX Telemetry Strip & Slide-Up Mission Analysis Dock -->
+      <!-- Bottom SpaceX Telemetry Strip & Slide-Up Mission Analysis Dock (Modular Cards) -->
       <div id="bottomHudDock" class="bottom-hud-dock">
-        <div class="dock-top-strip panel panel-reticle">
-          <!-- Interactive Mission Timeline Scrubber -->
+        <!-- Card 4: Interactive Mission Timeline Scrubber Card -->
+        <div id="timelineCard" class="dock-card panel panel-reticle card-unit" data-card-id="timeline">
           <div id="timelineBar" class="timeline-bar" role="region" aria-label="仿真时间轴推演与任意历元跳转控制条">
             <div class="timeline-transport">
               <button type="button" id="stepBack15Btn" class="btn-small btn-icon-label" title="向过去回退 15 分钟">
@@ -1013,10 +1096,20 @@
               >
                 <span id="analysisDrawerLabel">▲ 展开分析舱</span>
               </button>
+              <button type="button" class="card-micro-btn" data-card-hide="timeline" title="隐藏时间轴推演卡（可在卡片中心重新开启）" aria-label="隐藏时间轴推演卡">
+                <svg class="ico"><use href="#i-close"></use></svg>
+              </button>
             </div>
           </div>
+        </div>
 
-          <!-- SpaceX Flight Telemetry KPI Strip (with Dual Arc Gauges) -->
+        <!-- Card 5: SpaceX Flight Telemetry KPI Strip Card -->
+        <div id="kpiStripCard" class="dock-card kpi-dock-card panel panel-reticle card-unit" data-card-id="kpi">
+          <div class="kpi-card-float-ctrl">
+            <button type="button" class="card-micro-btn" data-card-hide="kpi" title="隐藏六维飞控遥测仪表卡（可在卡片中心重新开启）" aria-label="隐藏六维飞控遥测仪表卡">
+              <svg class="ico"><use href="#i-close"></use></svg>
+            </button>
+          </div>
           <div class="kpi-strip">
             <div class="kpi-card kpi-card-gauge">
               <svg class="arc-gauge" viewBox="0 0 56 56" aria-hidden="true">
@@ -1071,14 +1164,24 @@
         <!-- Slide-Up Deep Telemetry & Pass Radar Drawer -->
         <div id="analysisDrawerBody" class="analysis-drawer-body hud-collapsed">
           <div class="analysis-grid">
-            <div class="panel analysis-card">
+            <div id="profileCard" class="panel analysis-card card-unit" data-card-id="profile">
               <div class="viz-header">
                 <div>
                   <h3>单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
                   <span class="hint">悬停曲线可在 3D 轨道与 2D 地图同步投射全息位置光标</span>
                 </div>
-                <span id="profileSummaryPill" class="subsat-pill">本影 0.0 min/圈</span>
+                <div class="inline-row">
+                  <span id="profileSummaryPill" class="subsat-pill">本影 0.0 min/圈</span>
+                  <button type="button" class="card-micro-btn" data-card-collapse="profile" title="折叠单圈演化剖面卡" aria-label="折叠单圈演化剖面卡">
+                    <svg class="ico"><use href="#i-minus"></use></svg>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-hide="profile" title="隐藏单圈演化剖面卡" aria-label="隐藏单圈演化剖面卡">
+                    <svg class="ico"><use href="#i-close"></use></svg>
+                  </button>
+                </div>
               </div>
+              <div class="card-collapsible-body">
+                <div class="card-collapsible-inner analysis-card-inner">
               <div class="profile-canvas-wrap">
                 <canvas
                   id="orbitProfileCanvas"
@@ -1098,19 +1201,31 @@
                 </div>
                 <span id="eclipseRatioText" class="phase-caption">68% 阳照</span>
               </div>
+                </div>
+              </div>
             </div>
 
-            <div class="panel analysis-card">
+            <div id="passRadarCard" class="panel analysis-card card-unit" data-card-id="passRadar">
               <div class="viz-header">
                 <div>
                   <h3>未来 24h 测控过境预报与极坐标天顶雷达图</h3>
                   <span id="passStationSubtitle" class="hint">测站：北京航天城 · 仰角 ≥ 10° · 点击行跳转 TCA</span>
                 </div>
-                <button type="button" id="refreshPassesBtn" class="btn-small btn-icon-label">
-                  <svg class="ico"><use href="#i-sync"></use></svg>
-                  <span>刷新</span>
-                </button>
+                <div class="inline-row">
+                  <button type="button" id="refreshPassesBtn" class="btn-small btn-icon-label">
+                    <svg class="ico"><use href="#i-sync"></use></svg>
+                    <span>刷新</span>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-collapse="passRadar" title="折叠过境天顶雷达卡" aria-label="折叠过境天顶雷达卡">
+                    <svg class="ico"><use href="#i-minus"></use></svg>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-hide="passRadar" title="隐藏过境天顶雷达卡" aria-label="隐藏过境天顶雷达卡">
+                    <svg class="ico"><use href="#i-close"></use></svg>
+                  </button>
+                </div>
               </div>
+              <div class="card-collapsible-body">
+                <div class="card-collapsible-inner analysis-card-inner">
               <div class="pass-sky-split">
                 <div class="pass-table-wrap">
                   <table class="pass-table">
@@ -1137,23 +1252,67 @@
                   <span id="skyplotCaption" class="skyplot-caption">天顶极坐标 Az-El 轨迹</span>
                 </div>
               </div>
+                </div>
+              </div>
             </div>
           </div>
 
           <div class="details-grid">
-            <div class="panel detail-card">
-              <h3>ORBITAL DYNAMICS · 动力学与衰减</h3>
-              <dl class="kv-list" id="dynamicsList"></dl>
+            <div id="dynamicsCard" class="panel detail-card card-unit" data-card-id="dynamics">
+              <div class="detail-card-head">
+                <h3>ORBITAL DYNAMICS · 动力学与衰减</h3>
+                <div class="card-micro-actions">
+                  <button type="button" class="card-micro-btn" data-card-collapse="dynamics" title="折叠动力学卡" aria-label="折叠动力学卡">
+                    <svg class="ico"><use href="#i-minus"></use></svg>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-hide="dynamics" title="隐藏动力学卡" aria-label="隐藏动力学卡">
+                    <svg class="ico"><use href="#i-close"></use></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="card-collapsible-body">
+                <div class="card-collapsible-inner">
+                  <dl class="kv-list" id="dynamicsList"></dl>
+                </div>
+              </div>
             </div>
 
-            <div class="panel detail-card">
-              <h3>STATE VECTOR · 惯性系与 WGS-84</h3>
-              <dl class="kv-list" id="stateVectorList"></dl>
+            <div id="stateVecCard" class="panel detail-card card-unit" data-card-id="stateVec">
+              <div class="detail-card-head">
+                <h3>STATE VECTOR · 惯性系与 WGS-84</h3>
+                <div class="card-micro-actions">
+                  <button type="button" class="card-micro-btn" data-card-collapse="stateVec" title="折叠状态矢量卡" aria-label="折叠状态矢量卡">
+                    <svg class="ico"><use href="#i-minus"></use></svg>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-hide="stateVec" title="隐藏状态矢量卡" aria-label="隐藏状态矢量卡">
+                    <svg class="ico"><use href="#i-close"></use></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="card-collapsible-body">
+                <div class="card-collapsible-inner">
+                  <dl class="kv-list" id="stateVectorList"></dl>
+                </div>
+              </div>
             </div>
 
-            <div class="panel detail-card">
-              <h3>MANEUVER BUDGET · 摄动与变轨预算</h3>
-              <dl class="kv-list" id="perturbationHohmannList"></dl>
+            <div id="maneuverCard" class="panel detail-card card-unit" data-card-id="maneuver">
+              <div class="detail-card-head">
+                <h3>MANEUVER BUDGET · 摄动与变轨预算</h3>
+                <div class="card-micro-actions">
+                  <button type="button" class="card-micro-btn" data-card-collapse="maneuver" title="折叠变轨预算卡" aria-label="折叠变轨预算卡">
+                    <svg class="ico"><use href="#i-minus"></use></svg>
+                  </button>
+                  <button type="button" class="card-micro-btn" data-card-hide="maneuver" title="隐藏变轨预算卡" aria-label="隐藏变轨预算卡">
+                    <svg class="ico"><use href="#i-close"></use></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="card-collapsible-body">
+                <div class="card-collapsible-inner">
+                  <dl class="kv-list" id="perturbationHohmannList"></dl>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1161,9 +1320,20 @@
     </section>
   </main>
 
+  <!-- Floating Restore Capsule when Pure-Cinema Mode hides peripheral cards -->
+  <button
+    type="button"
+    id="pureCinemaRestoreBtn"
+    class="pure-cinema-fab panel hidden"
+    title="重新呼出卡片管理中心或一键恢复标准座舱卡片"
+  >
+    <svg class="ico"><use href="#i-cards"></use></svg>
+    <span>恢复卡片视图</span>
+  </button>
+
   <footer class="footer">
     <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 · J₂ = 1.08262668×10⁻³</span>
-    <span>EARTH ORBIT LAB v5.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
+    <span>EARTH ORBIT LAB v7.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
   </footer>
 
   <!-- Ctrl+K Mission Command Palette Modal -->
