@@ -75,7 +75,13 @@ const PATHS = {
   chevronLeft:
     '<path d="M15 6l-6 6 6 6"/>',
   chevronRight:
-    '<path d="M9 6l6 6-6 6"/>'
+    '<path d="M9 6l6 6-6 6"/>',
+  sparkle:
+    '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/>',
+  cards:
+    '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2"/>',
+  minus:
+    '<path d="M5 12h14"/>'
 };
 
 export function iconSvg(name, size = 14) {

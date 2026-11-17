@@ -42,7 +42,16 @@
   --rose: #f43f5e;
   --slider-track: rgba(148, 163, 184, 0.2);
   --shadow-panel: 0 16px 40px rgba(0, 0, 0, 0.52);
-  --radius: 8px;
+  --radius: 15px;
+  --spring-bounce: cubic-bezier(0.22, 1.22, 0.36, 1);
+  --spring-snappy: cubic-bezier(0.2, 0.9, 0.25, 1.06);
+  --spring-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-bounce: linear(0, 0.43 12%, 0.87 28%, 1.045 46%, 1.012 66%, 0.998 84%, 1);
+  }
 }
 
 [data-theme="paper"] {
@@ -70,8 +79,8 @@
   --amber: #d97706;
   --rose: #e11d48;
   --slider-track: #cbd5e1;
-  --shadow-panel: 0 8px 24px rgba(15, 23, 42, 0.07);
-  --radius: 8px;
+  --shadow-panel: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --radius: 15px;
 }
 
 * {
@@ -139,6 +148,32 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Ambient Deep-Space Aurora Mesh (HarmonyOS Immersive Light Spatial Backdrop) */
+.aurora-ambient {
+  position: fixed;
+  inset: -12%;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(38% 34% at 18% 22%, rgba(56, 189, 248, 0.11), transparent 72%),
+    radial-gradient(34% 32% at 82% 76%, rgba(16, 185, 129, 0.08), transparent 72%),
+    radial-gradient(30% 28% at 58% 18%, rgba(99, 102, 241, 0.08), transparent 70%);
+  filter: blur(42px);
+  animation: auroraDrift 22s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+[data-theme="paper"] .aurora-ambient {
+  background:
+    radial-gradient(38% 34% at 20% 20%, rgba(2, 132, 199, 0.08), transparent 70%),
+    radial-gradient(34% 30% at 80% 78%, rgba(79, 70, 229, 0.06), transparent 70%);
+}
+
+@keyframes auroraDrift {
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  100% { transform: translate3d(1.8%, 1.4%, 0) scale(1.04); }
+}
+
 .bg-grid {
   position: fixed;
   inset: 0;
@@ -164,27 +199,140 @@ body {
   font-variant-numeric: tabular-nums slashed-zero;
 }
 
-/* Anduril / SpaceX 1px Tactical Corner Reticle Brackets */
+/* ==========================================================================
+   APPLE LIQUID GLASS × HUAWEI IMMERSIVE LIGHT DUAL VISUAL ENGINE
+   - `body[data-fx="liquid"]`: Specular prism rim, 26px vibrance frost & cursor light aura
+   - `body[data-fx="minimal"]`: Zero-blur crisp matte flat surfaces & instant 0ms response
+   ========================================================================== */
 .panel {
   position: relative;
-  background: var(--bg-panel);
+  background-color: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(26px) saturate(185%) brightness(1.05);
+  -webkit-backdrop-filter: blur(26px) saturate(185%) brightness(1.05);
+  box-shadow:
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.32),
+    inset 1px 0 0.5px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1px 1px 0 rgba(56, 189, 248, 0.14),
+    0 22px 48px -12px rgba(0, 0, 0, 0.56);
+  transition:
+    border-color 0.25s ease,
+    box-shadow 0.3s ease,
+    transform 0.38s var(--spring-bounce),
+    opacity 0.24s ease;
 }
 
-[data-theme="dark"] .panel-reticle {
-  background-color: var(--bg-panel);
+[data-theme="dark"] body[data-fx="liquid"] .panel {
+  border-color: rgba(186, 230, 253, 0.18);
   background-image:
-    linear-gradient(var(--reticle-corner), var(--reticle-corner)),
-    linear-gradient(var(--reticle-corner), var(--reticle-corner)),
-    linear-gradient(var(--reticle-corner), var(--reticle-corner)),
-    linear-gradient(var(--reticle-corner), var(--reticle-corner));
-  background-position: 0 0, 0 0, 100% 100%, 100% 100%;
-  background-size: 9px 1.5px, 1.5px 9px, 9px 1.5px, 1.5px 9px;
-  background-repeat: no-repeat;
+    radial-gradient(
+      290px circle at var(--mx, -600px) var(--my, -600px),
+      rgba(125, 211, 252, 0.14),
+      rgba(56, 189, 248, 0.04) 44%,
+      transparent 72%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(255, 255, 255, 0.075) 0%,
+      rgba(11, 20, 38, 0.62) 40%,
+      rgba(5, 10, 21, 0.76) 100%
+    );
+}
+
+[data-theme="paper"] body[data-fx="liquid"] .panel {
+  border-color: rgba(148, 163, 184, 0.34);
+  background-color: rgba(255, 255, 255, 0.76);
+  background-image:
+    radial-gradient(
+      280px circle at var(--mx, -600px) var(--my, -600px),
+      rgba(2, 132, 199, 0.095),
+      transparent 70%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(241, 247, 255, 0.78) 100%
+    );
+  box-shadow:
+    inset 0 1.5px 0.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1px 0 rgba(2, 132, 199, 0.08),
+    0 16px 38px -10px rgba(15, 23, 42, 0.10);
+}
+
+body[data-fx="liquid"] .kpi-card,
+body[data-fx="liquid"] .preset-btn {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+  background-image: radial-gradient(
+    180px circle at var(--mx, -400px) var(--my, -400px),
+    rgba(125, 211, 252, 0.15),
+    transparent 72%
+  );
+}
+
+/* MINIMALIST PURE ENGINE (`body[data-fx="minimal"]`) */
+body[data-fx="minimal"] {
+  --radius: 6px;
+  --spring-bounce: ease-out;
+  --spring-snappy: ease-out;
+}
+
+body[data-fx="minimal"] .aurora-ambient {
+  display: none !important;
+}
+
+body[data-fx="minimal"] .panel,
+body[data-fx="minimal"] .topbar,
+body[data-fx="minimal"] .hud-drawer-tab,
+body[data-fx="minimal"] .viz-header-3d,
+body[data-fx="minimal"] .cmd-modal-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-theme="dark"] body[data-fx="minimal"] .panel,
+[data-theme="dark"] body[data-fx="minimal"] .viz-header-3d {
+  background: #080e1b !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28) !important;
+}
+
+[data-theme="paper"] body[data-fx="minimal"] .panel,
+[data-theme="paper"] body[data-fx="minimal"] .viz-header-3d {
+  background: #ffffff !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05) !important;
+}
+
+body[data-fx="minimal"] .kpi-card,
+body[data-fx="minimal"] .preset-btn {
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+body[data-fx="minimal"] .led,
+body[data-fx="minimal"] .dot-sat {
+  box-shadow: none !important;
+}
+
+body[data-fx="minimal"] *,
+body[data-fx="minimal"] *::before,
+body[data-fx="minimal"] *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.08s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-ambient {
+    animation: none !important;
+  }
+}
+
+.btn-fx-toggle.active {
+  border-color: rgba(125, 211, 252, 0.58);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.16));
+  color: var(--text-heading);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 14px rgba(56, 189, 248, 0.18);
 }
 
 /* Ultra-Slim Top Telemetry Header */
@@ -196,11 +344,13 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 6px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-topbar);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
   flex-wrap: wrap;
 }
 

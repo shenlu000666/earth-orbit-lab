@@ -79,6 +79,7 @@ function persistUserStations(list) {
 
 const state = {
   theme: localStorage.getItem("orbit_theme") === "paper" ? "paper" : "dark",
+  fxMode: localStorage.getItem("orbit_fx") === "minimal" ? "minimal" : "liquid",
   layoutMode: localStorage.getItem("orbit_layout") === "split" ? "split" : "hud",
   leftDrawerCollapsed: false,
   pipExpanded: false,
@@ -172,6 +173,8 @@ const els = {
   eclipseLed: document.getElementById("eclipseLed"),
   regimeBadge: document.getElementById("regimeBadge"),
   edgeBadgeText: document.getElementById("edgeBadgeText"),
+  fxModeBtn: document.getElementById("fxModeBtn"),
+  fxModeLabel: document.getElementById("fxModeLabel"),
   layoutModeBtn: document.getElementById("layoutModeBtn"),
   layoutModeLabel: document.getElementById("layoutModeLabel"),
   themeToggleBtn: document.getElementById("themeToggleBtn"),
@@ -437,6 +440,78 @@ function applyThemeUI(theme) {
   drawGroundTrackMap();
   drawOrbitProfileChart();
   drawSkyplotView();
+}
+
+function applyFxModeUI(fx) {
+  state.fxMode = fx === "minimal" ? "minimal" : "liquid";
+  document.body.dataset.fx = state.fxMode;
+  try {
+    localStorage.setItem("orbit_fx", state.fxMode);
+  } catch {
+    // Ignore storage error
+  }
+  const isLiquid = state.fxMode === "liquid";
+  els.fxModeBtn?.classList.toggle("active", isLiquid);
+  if (els.fxModeLabel) {
+    els.fxModeLabel.textContent = isLiquid ? "流光特效" : "极简专注";
+  }
+}
+
+function setupImmersivePointerGlow() {
+  let pendingX = 0;
+  let pendingY = 0;
+  let pendingTarget = null;
+  let rafId = 0;
+  let lastLitPanel = null;
+  let lastLitSub = null;
+
+  const commitGlow = () => {
+    rafId = 0;
+    if (state.fxMode !== "liquid" || !pendingTarget) return;
+    const panel = pendingTarget.closest?.(".panel");
+    if (panel) {
+      const pr = panel.getBoundingClientRect();
+      panel.style.setProperty("--mx", `${Math.round(pendingX - pr.left)}px`);
+      panel.style.setProperty("--my", `${Math.round(pendingY - pr.top)}px`);
+      if (lastLitPanel && lastLitPanel !== panel) {
+        lastLitPanel.style.setProperty("--mx", "-600px");
+        lastLitPanel.style.setProperty("--my", "-600px");
+      }
+      lastLitPanel = panel;
+    } else if (lastLitPanel) {
+      lastLitPanel.style.setProperty("--mx", "-600px");
+      lastLitPanel.style.setProperty("--my", "-600px");
+      lastLitPanel = null;
+    }
+
+    const sub = pendingTarget.closest?.(".kpi-card, .preset-btn");
+    if (sub) {
+      const sr = sub.getBoundingClientRect();
+      sub.style.setProperty("--mx", `${Math.round(pendingX - sr.left)}px`);
+      sub.style.setProperty("--my", `${Math.round(pendingY - sr.top)}px`);
+      if (lastLitSub && lastLitSub !== sub) {
+        lastLitSub.style.setProperty("--mx", "-400px");
+        lastLitSub.style.setProperty("--my", "-400px");
+      }
+      lastLitSub = sub;
+    } else if (lastLitSub) {
+      lastLitSub.style.setProperty("--mx", "-400px");
+      lastLitSub.style.setProperty("--my", "-400px");
+      lastLitSub = null;
+    }
+  };
+
+  document.addEventListener(
+    "pointermove",
+    e => {
+      if (state.fxMode !== "liquid" || e.pointerType === "touch") return;
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      pendingTarget = e.target;
+      if (!rafId) rafId = requestAnimationFrame(commitGlow);
+    },
+    { passive: true }
+  );
 }
 
 function applyLayoutModeUI(mode) {
@@ -1586,6 +1661,11 @@ function setupControls() {
   // Theme, Layout Mode, Drawers & Timezone toggles
   els.themeToggleBtn.addEventListener("click", () => {
     applyThemeUI(state.theme === "dark" ? "paper" : "dark");
+    syncUrlWithState();
+  });
+
+  els.fxModeBtn?.addEventListener("click", () => {
+    applyFxModeUI(state.fxMode === "liquid" ? "minimal" : "liquid");
     syncUrlWithState();
   });
 
@@ -3814,8 +3894,10 @@ async function verifyWithEdgeApi() {
 }
 
 // Initialize Application
+applyFxModeUI(state.fxMode);
 applyLayoutModeUI(state.layoutMode);
 applyThemeUI(state.theme);
+setupImmersivePointerGlow();
 initPresetsAndCatalogs();
 setupControls();
 setupCanvasObservers();
