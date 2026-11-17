@@ -148,25 +148,28 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Ambient Deep-Space Aurora Mesh (HarmonyOS Immersive Light Spatial Backdrop) */
+/* Ambient Cosmic Nebula & Horizon Light Field (Provides Rich Chromatic Light to Refract Through Liquid Glass!) */
 .aurora-ambient {
   position: fixed;
-  inset: -12%;
+  inset: -10%;
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(38% 34% at 18% 22%, rgba(56, 189, 248, 0.11), transparent 72%),
-    radial-gradient(34% 32% at 82% 76%, rgba(16, 185, 129, 0.08), transparent 72%),
-    radial-gradient(30% 28% at 58% 18%, rgba(99, 102, 241, 0.08), transparent 70%);
-  filter: blur(42px);
-  animation: auroraDrift 22s ease-in-out infinite alternate;
+    radial-gradient(36% 42% at 12% 26%, rgba(14, 165, 233, 0.34), rgba(56, 189, 248, 0.08) 52%, transparent 76%),
+    radial-gradient(32% 38% at 15% 82%, rgba(16, 185, 129, 0.24), transparent 72%),
+    radial-gradient(36% 36% at 88% 22%, rgba(99, 102, 241, 0.30), rgba(56, 189, 248, 0.08) 55%, transparent 76%),
+    radial-gradient(40% 30% at 76% 88%, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.12) 50%, transparent 75%),
+    radial-gradient(28% 22% at 48% 10%, rgba(125, 211, 252, 0.18), transparent 70%);
+  filter: blur(36px);
+  animation: auroraDrift 20s ease-in-out infinite alternate;
   will-change: transform;
 }
 
 [data-theme="paper"] .aurora-ambient {
   background:
-    radial-gradient(38% 34% at 20% 20%, rgba(2, 132, 199, 0.08), transparent 70%),
-    radial-gradient(34% 30% at 80% 78%, rgba(79, 70, 229, 0.06), transparent 70%);
+    radial-gradient(38% 40% at 14% 25%, rgba(14, 165, 233, 0.24), transparent 72%),
+    radial-gradient(36% 36% at 86% 24%, rgba(99, 102, 241, 0.18), transparent 72%),
+    radial-gradient(40% 34% at 72% 86%, rgba(16, 185, 129, 0.16), transparent 72%);
 }
 
 @keyframes auroraDrift {
@@ -201,21 +204,40 @@ body {
 
 /* ==========================================================================
    APPLE LIQUID GLASS × HUAWEI IMMERSIVE LIGHT DUAL VISUAL ENGINE
-   - `body[data-fx="liquid"]`: Specular prism rim, 26px vibrance frost & cursor light aura
+   - `body[data-fx="liquid"]`: Crystal 22% translucency, 3D curved meniscus bevel,
+     diagonal glass sheen, border-box chromatic dispersion rim & frosted inner capsules
    - `body[data-fx="minimal"]`: Zero-blur crisp matte flat surfaces & instant 0ms response
    ========================================================================== */
+[data-theme="dark"] body[data-fx="liquid"] {
+  --radius: 18px;
+  --bg-topbar: rgba(14, 28, 54, 0.24);
+  --bg-panel: rgba(16, 32, 60, 0.18);
+  --bg-card: rgba(255, 255, 255, 0.068);
+  --bg-input: rgba(255, 255, 255, 0.055);
+  --bg-dropdown: rgba(14, 27, 52, 0.36);
+  --bg-legend: rgba(12, 24, 46, 0.32);
+  --border: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.11);
+}
+
+[data-theme="paper"] body[data-fx="liquid"] {
+  --radius: 18px;
+  --bg-topbar: rgba(255, 255, 255, 0.48);
+  --bg-panel: rgba(255, 255, 255, 0.42);
+  --bg-card: rgba(255, 255, 255, 0.52);
+  --bg-input: rgba(255, 255, 255, 0.62);
+  --bg-dropdown: rgba(255, 255, 255, 0.58);
+  --border: rgba(255, 255, 255, 0.75);
+}
+
 .panel {
   position: relative;
   background-color: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(26px) saturate(185%) brightness(1.05);
-  -webkit-backdrop-filter: blur(26px) saturate(185%) brightness(1.05);
-  box-shadow:
-    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.32),
-    inset 1px 0 0.5px 0 rgba(255, 255, 255, 0.10),
-    inset 0 -1px 1px 0 rgba(56, 189, 248, 0.14),
-    0 22px 48px -12px rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(28px) saturate(215%) brightness(1.1);
+  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.1);
+  box-shadow: var(--shadow-panel);
   transition:
     border-color 0.25s ease,
     box-shadow 0.3s ease,
@@ -223,51 +245,142 @@ body {
     opacity 0.24s ease;
 }
 
-[data-theme="dark"] body[data-fx="liquid"] .panel {
-  border-color: rgba(186, 230, 253, 0.18);
+[data-theme="dark"] body[data-fx="liquid"] .panel,
+[data-theme="dark"] body[data-fx="liquid"] .viz-header-3d {
+  background-color: transparent;
+  border: 1.2px solid transparent;
+  background-clip: padding-box, padding-box, padding-box, border-box;
+  background-origin: padding-box, padding-box, padding-box, border-box;
   background-image:
     radial-gradient(
-      290px circle at var(--mx, -600px) var(--my, -600px),
-      rgba(125, 211, 252, 0.14),
-      rgba(56, 189, 248, 0.04) 44%,
-      transparent 72%
-    ),
-    linear-gradient(
-      152deg,
-      rgba(255, 255, 255, 0.075) 0%,
-      rgba(11, 20, 38, 0.62) 40%,
-      rgba(5, 10, 21, 0.76) 100%
-    );
-}
-
-[data-theme="paper"] body[data-fx="liquid"] .panel {
-  border-color: rgba(148, 163, 184, 0.34);
-  background-color: rgba(255, 255, 255, 0.76);
-  background-image:
-    radial-gradient(
-      280px circle at var(--mx, -600px) var(--my, -600px),
-      rgba(2, 132, 199, 0.095),
+      270px circle at var(--mx, -600px) var(--my, -600px),
+      rgba(255, 255, 255, 0.20),
+      rgba(125, 211, 252, 0.10) 38%,
       transparent 70%
     ),
     linear-gradient(
-      152deg,
-      rgba(255, 255, 255, 0.92) 0%,
-      rgba(241, 247, 255, 0.78) 100%
+      132deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.06) 24%,
+      rgba(255, 255, 255, 0.0) 46%,
+      rgba(56, 189, 248, 0.08) 84%,
+      rgba(196, 181, 253, 0.14) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(32, 58, 98, 0.24) 0%,
+      rgba(10, 22, 44, 0.30) 100%
+    ),
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.86) 0%,
+      rgba(186, 230, 253, 0.32) 26%,
+      rgba(125, 211, 252, 0.12) 54%,
+      rgba(167, 139, 250, 0.52) 82%,
+      rgba(125, 211, 252, 0.80) 100%
     );
+  backdrop-filter: blur(28px) saturate(215%) brightness(1.12);
+  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.12);
   box-shadow:
-    inset 0 1.5px 0.5px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 1px 0 rgba(2, 132, 199, 0.08),
-    0 16px 38px -10px rgba(15, 23, 42, 0.10);
+    inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.62),
+    inset 1px 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 14px 26px -12px rgba(255, 255, 255, 0.16),
+    inset 0 -10px 22px -10px rgba(56, 189, 248, 0.24),
+    0 24px 52px -12px rgba(0, 0, 0, 0.54);
+}
+
+[data-theme="dark"] body[data-fx="liquid"] .card-center-popover,
+[data-theme="dark"] body[data-fx="liquid"] .dropdown-menu,
+[data-theme="dark"] body[data-fx="liquid"] .cmd-modal,
+[data-theme="dark"] body[data-fx="liquid"][data-layout="hud"] .analysis-drawer-body {
+  background-color: rgba(12, 24, 46, 0.42);
+  backdrop-filter: blur(36px) saturate(220%) brightness(1.1);
+  -webkit-backdrop-filter: blur(36px) saturate(220%) brightness(1.1);
+}
+
+[data-theme="paper"] body[data-fx="liquid"] .panel,
+[data-theme="paper"] body[data-fx="liquid"] .viz-header-3d {
+  background-color: transparent;
+  border: 1.2px solid transparent;
+  background-clip: padding-box, padding-box, padding-box, border-box;
+  background-origin: padding-box, padding-box, padding-box, border-box;
+  background-image:
+    radial-gradient(
+      270px circle at var(--mx, -600px) var(--my, -600px),
+      rgba(2, 132, 199, 0.13),
+      transparent 70%
+    ),
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(255, 255, 255, 0.28) 45%,
+      rgba(224, 242, 254, 0.46) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.44) 0%,
+      rgba(240, 248, 255, 0.38) 100%
+    ),
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(186, 230, 253, 0.65) 45%,
+      rgba(56, 189, 248, 0.55) 100%
+    );
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  box-shadow:
+    inset 0 2px 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -8px 18px -8px rgba(2, 132, 199, 0.12),
+    0 18px 42px -10px rgba(15, 23, 42, 0.12);
+}
+
+/* Frosted Inner Glass Sub-Capsules (visionOS / iOS Control Center Inner Tiles) */
+body[data-fx="liquid"] .kpi-card,
+body[data-fx="liquid"] .preset-btn,
+body[data-fx="liquid"] .cc-card-item,
+body[data-fx="liquid"] .cc-fx-card,
+body[data-fx="liquid"] .micro-gauge-box,
+body[data-fx="liquid"] .station-readout,
+body[data-fx="liquid"] .custom-station-box {
+  border-radius: 12px;
+  border-color: rgba(255, 255, 255, 0.17);
+  box-shadow:
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px 0 rgba(56, 189, 248, 0.08);
 }
 
 body[data-fx="liquid"] .kpi-card,
 body[data-fx="liquid"] .preset-btn {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
-  background-image: radial-gradient(
-    180px circle at var(--mx, -400px) var(--my, -400px),
-    rgba(125, 211, 252, 0.15),
-    transparent 72%
-  );
+  background-image:
+    radial-gradient(
+      180px circle at var(--mx, -400px) var(--my, -400px),
+      rgba(255, 255, 255, 0.18),
+      rgba(125, 211, 252, 0.08) 45%,
+      transparent 72%
+    ),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 100%);
+}
+
+[data-theme="dark"] body[data-fx="liquid"] .btn-small,
+[data-theme="dark"] body[data-fx="liquid"] .pill,
+[data-theme="dark"] body[data-fx="liquid"] .cmd-trigger-btn,
+[data-theme="dark"] body[data-fx="liquid"] .num-wrap,
+[data-theme="dark"] body[data-fx="liquid"] .workbench-tabs,
+[data-theme="dark"] body[data-fx="liquid"] .segmented {
+  background-color: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.28);
+}
+
+select option {
+  background-color: #0b1528;
+  color: #f1f5f9;
+}
+
+[data-theme="paper"] select option {
+  background-color: #ffffff;
+  color: #0f172a;
 }
 
 /* MINIMALIST PURE ENGINE (`body[data-fx="minimal"]`) */
@@ -333,6 +446,22 @@ body[data-fx="minimal"] *::after {
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(16, 185, 129, 0.16));
   color: var(--text-heading);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 14px rgba(56, 189, 248, 0.18);
+}
+
+[data-theme="dark"] body[data-fx="liquid"] .canvas-hud,
+[data-theme="dark"] body[data-fx="liquid"] .canvas-legend-3d,
+[data-theme="dark"] body[data-fx="liquid"] .hud-drawer-tab {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(16, 32, 60, 0.34) 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(24px) saturate(200%);
+  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.45), 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme="dark"] body[data-fx="liquid"] .topbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(12, 25, 48, 0.28) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 -1px 0 rgba(125, 211, 252, 0.15), 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
 /* Ultra-Slim Top Telemetry Header */
@@ -711,17 +840,24 @@ body.card-off-map2d .viz-grid {
     height: 100vh;
   }
 
-  /* 3D Space Fills 100vw x 100vh Unbounded! */
+  /* 3D Space Fills 100vw x 100vh Unbounded (Transparent in Liquid Glass Mode so Cosmic Aurora & Stars Refract Through Glass!) */
   body[data-layout="hud"] .viz-card-3d {
     position: fixed;
     inset: 0;
     z-index: 1;
     padding: 0;
-    border: none;
+    border: none !important;
     border-radius: 0;
     background: var(--bg-canvas);
-    box-shadow: none;
-    backdrop-filter: none;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  body[data-layout="hud"][data-fx="liquid"] .viz-card-3d,
+  body[data-layout="hud"][data-fx="liquid"] .viz-card-3d .canvas-wrap-3d {
+    background: transparent !important;
+    background-image: none !important;
   }
 
   body[data-layout="hud"] .viz-card-3d .canvas-wrap-3d {
@@ -738,7 +874,7 @@ body.card-off-map2d .viz-grid {
     aspect-ratio: auto;
   }
 
-  /* Compact SpaceX-Style Floating Top Camera Capsule (Zero Corridor Collision!) */
+  /* Compact Dynamic-Island Liquid Glass Camera Capsule (Zero Corridor Collision!) */
   body[data-layout="hud"] .viz-header-3d {
     position: fixed;
     top: 56px;
@@ -747,16 +883,20 @@ body.card-off-map2d .viz-grid {
     z-index: 22;
     width: max-content;
     max-width: calc(100vw - 812px);
-    padding: 4px 8px;
-    border-radius: 7px;
+    padding: 5px 11px;
+    border-radius: 999px;
     background-color: var(--bg-panel);
     border: 1px solid var(--border);
-    backdrop-filter: blur(16px);
-    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(24px) saturate(200%);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
     gap: 6px;
     align-items: center;
     justify-content: center;
     transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.24s ease;
+  }
+
+  body[data-layout="hud"][data-fx="minimal"] .viz-header-3d {
+    border-radius: 6px;
   }
 
   body[data-layout="hud"].left-collapsed .viz-header-3d,
