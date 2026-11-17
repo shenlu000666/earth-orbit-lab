@@ -44,6 +44,14 @@ import {
 } from "../shared/api-router.js";
 import { generateAcademicVectorSVG } from "../public/modules/exporters.js";
 import { iconSvg, statusLed } from "../public/modules/icons.js";
+import {
+  WORKSPACE_CARDS,
+  CARD_SCENE_PRESETS,
+  normalizeVisualFxMode,
+  normalizeCardVisibility,
+  countActiveCards
+} from "../public/modules/cards-config.js";
+import { readFileSync } from "node:fs";
 
 test("Kepler solver accurately inverts M = E - e sin(E) across circular and high-e orbits", () => {
   for (const e of [0, 0.001, 0.25, 0.74, 0.92]) {
@@ -331,13 +339,13 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   assert.ok(refreshed.count >= 10);
   assert.ok(kvMap.has("catalog:v2"));
 
-  // Health reports kvBound: true & version 6.0.0
+  // Health reports kvBound: true & version 7.0.0
   const healthRes = await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/health"), {
     env: mockEnv
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "6.0.0");
+  assert.equal(healthJson.version, "7.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -610,7 +618,7 @@ test("V5: Zero-emoji aerospace labels/icons, cross-view 3D/2D holographic ghost 
     },
     station: GROUND_STATIONS[0]
   });
-  assert.ok(v5Svg.includes("Earth Orbit Lab v6.0"));
+  assert.ok(v5Svg.includes("Earth Orbit Lab v7.0"));
 });
 
 test("V6: Two-tier hot catalog index + ETag/304, streaming 413 guard, SHA-256 idempotent immutable share, batch TLE & 24h CPA conjunction API", async () => {
@@ -761,4 +769,57 @@ test("V6: Two-tier hot catalog index + ETag/304, streaming 413 guard, SHA-256 id
     { startUtcMs: Date.UTC(2026, 10, 16, 0, 0, 0), hours: 2 }
   );
   assert.ok(selfCpa.minRangeKm < 1e-6);
+});
+
+test("V7: Liquid Glass vs Minimalist FX engine, 10-card modular widget registry, DOM parity & KV snapshot sync", async () => {
+  // 1) Visual FX engine normalization ("liquid" default vs "minimal")
+  assert.equal(normalizeVisualFxMode("liquid"), "liquid");
+  assert.equal(normalizeVisualFxMode("minimal"), "minimal");
+  assert.equal(normalizeVisualFxMode("unknown"), "liquid");
+  assert.equal(normalizeVisualFxMode(null), "liquid");
+
+  // 2) 10-card registry & 4 scene presets ("standard", "pureCinema", "ttcOps", "fullLab")
+  assert.equal(WORKSPACE_CARDS.length, 10);
+  const defaultVis = normalizeCardVisibility(null);
+  assert.equal(countActiveCards(defaultVis), 10);
+
+  const purePreset = CARD_SCENE_PRESETS.find(p => p.id === "pureCinema");
+  assert.equal(countActiveCards(purePreset.cards), 0);
+
+  const ttcPreset = CARD_SCENE_PRESETS.find(p => p.id === "ttcOps");
+  assert.equal(countActiveCards(ttcPreset.cards), 4);
+  assert.equal(ttcPreset.cards.passRadar, true);
+  assert.equal(ttcPreset.cards.console, false);
+
+  // 3) Every registered card has a matching data-card-id="<id>" container in public/index.html
+  const html = readFileSync("public/index.html", "utf8");
+  assert.ok(html.includes('data-fx="liquid"'));
+  assert.ok(html.includes('id="cardCenterPopover"'));
+  for (const card of WORKSPACE_CARDS) {
+    assert.ok(html.includes(`data-card-id="${card.id}"`), `Missing DOM card container for ${card.id}`);
+  }
+
+  // 4) Cloud /api/share persists & restores fxMode + visibleCards cleanly
+  const snapV7 = {
+    v: 7,
+    fxMode: "minimal",
+    layoutMode: "hud",
+    visibleCards: normalizeCardVisibility({ console: false, map2d: true, kpi: false })
+  };
+  const createRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/share", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.77" },
+      body: JSON.stringify({ snapshot: snapV7 })
+    })
+  );
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+  const loaded = await (
+    await handleApiRequest(new Request(`https://earth-orbit-lab.pages.dev/api/share?id=${created.id}`))
+  ).json();
+  assert.equal(loaded.snapshot.fxMode, "minimal");
+  assert.equal(loaded.snapshot.visibleCards.console, false);
+  assert.equal(loaded.snapshot.visibleCards.kpi, false);
+  assert.equal(loaded.snapshot.visibleCards.map2d, true);
 });

@@ -784,6 +784,9 @@ function applyLayoutModeUI(mode) {
 
 function setWorkbenchTab(tabId) {
   state.workbenchTab = tabId;
+  const order = ["orbit", "station", "maneuver"];
+  const tabIdx = Math.max(0, order.indexOf(tabId));
+  els.wbTabOrbitBtn?.parentElement?.style.setProperty("--tab-idx", String(tabIdx));
   const map = {
     orbit: [els.wbTabOrbitBtn, els.wbPaneOrbit],
     station: [els.wbTabStationBtn, els.wbPaneStation],
@@ -1574,6 +1577,11 @@ function buildShareUrl() {
   else p.delete("wk");
   if (state.theme === "paper") p.set("theme", "paper");
   else p.delete("theme");
+  if (state.fxMode === "minimal") p.set("fx", "minimal");
+  else p.delete("fx");
+  const hiddenIds = WORKSPACE_CARDS.filter(c => !state.visibleCards[c.id]).map(c => c.id);
+  if (hiddenIds.length > 0) p.set("hide", hiddenIds.join(","));
+  else p.delete("hide");
   return url.toString();
 }
 
@@ -1587,6 +1595,22 @@ function syncUrlWithState() {
 
 function loadStateFromUrl() {
   const p = new URLSearchParams(window.location.search);
+  if (p.get("theme") === "paper") {
+    applyThemeUI("paper");
+  }
+  if (p.has("fx")) {
+    applyFxModeUI(p.get("fx"));
+  }
+  if (p.has("hide")) {
+    const hideSet = new Set((p.get("hide") || "").split(",").map(s => s.trim()).filter(Boolean));
+    const nextVis = {};
+    for (const c of WORKSPACE_CARDS) {
+      nextVis[c.id] = !hideSet.has(c.id);
+    }
+    state.visibleCards = normalizeCardVisibility(nextVis);
+    syncCardVisibilityUI();
+  }
+
   if (
     !p.has("hp") &&
     !p.has("ha") &&
@@ -1603,10 +1627,6 @@ function loadStateFromUrl() {
     const n = Number(p.get(key));
     return Number.isFinite(n) ? n : fallback;
   };
-
-  if (p.get("theme") === "paper") {
-    applyThemeUI("paper");
-  }
 
   if (p.get("st_on") === "0") {
     state.stationEnabled = false;
@@ -1689,8 +1709,11 @@ async function copyShareUrl() {
 
 function buildEngineeringSnapshot() {
   return {
-    v: 3,
+    v: 7,
     theme: state.theme,
+    fxMode: state.fxMode,
+    layoutMode: state.layoutMode,
+    visibleCards: state.visibleCards,
     tzMode: state.tzMode,
     sourceMode: state.sourceMode,
     activeTleRaw: state.activeTleRaw,
@@ -1772,6 +1795,12 @@ async function hydrateCloudSnapshotIfPresent() {
     const snap = data.snapshot;
 
     if (snap.theme) applyThemeUI(snap.theme);
+    if (snap.fxMode) applyFxModeUI(snap.fxMode);
+    if (snap.layoutMode === "hud" || snap.layoutMode === "split") applyLayoutModeUI(snap.layoutMode);
+    if (snap.visibleCards && typeof snap.visibleCards === "object") {
+      state.visibleCards = normalizeCardVisibility(snap.visibleCards);
+      syncCardVisibilityUI();
+    }
     if (snap.tzMode === "utc8" || snap.tzMode === "utc") state.tzMode = snap.tzMode;
     if (typeof snap.stationEnabled === "boolean") state.stationEnabled = snap.stationEnabled;
     if (Array.isArray(snap.userStations) && snap.userStations.length > 0) {
@@ -2887,6 +2916,35 @@ function setupCommandPalette() {
   let satTimer = null;
 
   const getBaseCommands = () => [
+    {
+      title:
+        state.fxMode === "liquid"
+          ? "切换视觉引擎至「极简专注风（零模糊扁平纯色）」"
+          : "切换视觉引擎至「流光特效风（液态玻璃 + 鸿蒙光感 + 物理弹簧）」",
+      tag: "FX ENGINE",
+      keywords: "fx glass liquid minimal 特效 极简 液态玻璃 毛玻璃 光感 动画",
+      run: () => {
+        applyFxModeUI(state.fxMode === "liquid" ? "minimal" : "liquid");
+        syncUrlWithState();
+      }
+    },
+    ...CARD_SCENE_PRESETS.map(p => ({
+      title: `卡片场景编排：${p.label}（${p.desc}）`,
+      tag: "CARDS",
+      keywords: `card scene preset 卡片 场景 ${p.label} ${p.id}`,
+      run: () => applyCardScenePreset(p.id)
+    })),
+    ...WORKSPACE_CARDS.map(c => ({
+      title: `${state.visibleCards[c.id] ? "隐藏" : "显示"}卡片：${c.title}`,
+      tag: state.visibleCards[c.id] ? "HIDE CARD" : "SHOW CARD",
+      keywords: `card toggle 卡片 显示 隐藏 开关 ${c.title} ${c.id}`,
+      run: () => {
+        const nextVal = !state.visibleCards[c.id];
+        state.visibleCards[c.id] = nextVal;
+        syncCardVisibilityUI({ animateCardId: c.id, autoOpenAnalysis: nextVal && ANALYSIS_CARD_IDS.includes(c.id) });
+        syncUrlWithState();
+      }
+    })),
     {
       title: state.layoutMode === "hud" ? "切换至「分栏科研工作台」布局" : "切换至「全屏无界空间座舱 HUD」布局",
       tag: "LAYOUT",

@@ -77,6 +77,7 @@ const requiredFiles = [
   "public/fonts/space-grotesk-latin.woff2",
   "public/fonts/jetbrains-mono-latin.woff2",
   "public/modules/icons.js",
+  "public/modules/cards-config.js",
   "public/app.js",
   "public/dist/app.js",
   "public/orbit-engine.js",

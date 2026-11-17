@@ -49,7 +49,7 @@ function logEdgeEvent(event, fields = {}) {
     console.log(
       JSON.stringify({
         service: "earth-orbit-lab",
-        version: "6.0.0",
+        version: "7.0.0",
         event,
         ts: new Date().toISOString(),
         ...fields
@@ -626,7 +626,7 @@ function handleOgCardEndpoint(url) {
     </g>
   </g>
   <rect x="64" y="62" width="218" height="36" rx="18" fill="rgba(56,189,248,0.15)" stroke="#38bdf8"/>
-  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v6.0</text>
+  <text x="173" y="85" text-anchor="middle" fill="#7dd3fc" font-family="monospace" font-size="16" font-weight="bold">EARTH ORBIT LAB v7.0</text>
   <text x="64" y="158" fill="#f8fafc" font-family="sans-serif" font-size="42" font-weight="bold">${escapeXml(title)}</text>
   <text x="64" y="204" fill="#94a3b8" font-family="sans-serif" font-size="22">无界三维地球座舱 · 全链路 SGP4 · 多星 CPA 交会预警 · Cloudflare KV</text>
   <g transform="translate(64, 260)">
@@ -1002,7 +1002,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
     return Response.json(
       {
         ok: true,
-        version: "6.0.0",
+        version: "7.0.0",
         service: "earth-orbit-lab",
         platform,
         kvBound: Boolean(env?.ORBIT_KV),
@@ -1020,8 +1020,8 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       {
         openapi: "3.1.0",
         info: {
-          title: "Earth Orbit Lab v6.0 Edge Astrodynamics, SDA Conjunction & KV API",
-          version: "6.0.0",
+          title: "Earth Orbit Lab v7.0 Edge Astrodynamics, SDA Conjunction & KV API",
+          version: "7.0.0",
           description:
             "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, 24h SGP4 CPA conjunction screening, two-tier Isolate+KV satellite search with ETag/SWR, SHA-256 content-addressed mission snapshots, and dynamic SVG OG cards."
         },
