@@ -1178,7 +1178,7 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
   }
 
   let overrideVec = null;
-  if (state.sourceMode === "tle" && state.activeTleRaw) {
+  if (!state.maneuverDemoActive && state.sourceMode === "tle" && state.activeTleRaw) {
     try {
       const prop = propagateTLEToState(state.activeTleRaw, new Date(getSimUtcMs()));
       state.raanDeg = prop.elements.raanDeg;
@@ -1190,7 +1190,7 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
     }
   }
 
-  if (!overrideVec) {
+  if (!overrideVec && !state.maneuverDemoActive) {
     const { meanMotionRadPerSec } = state.orbitResult.kinematics;
     const { eccentricity, meanAnomalyDeg } = state.orbitResult.elements;
     const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = state.orbitResult.perturbations;
@@ -4435,6 +4435,7 @@ function renderActive3DView() {
       secondarySatellites: state.secondarySatellites,
       ghostEciKm: state.hoverProfileSample?.rEciKm || null,
       maneuverBurning: Boolean(state.maneuverDemoActive && state.maneuverStageInfo?.burning),
+      maneuverElapsedSec: state.maneuverDemoActive ? state.maneuverElapsedSec : null,
       cpaMissSegment,
       lvlhRicTrack: state.showLvlhRibbon ? state.lvlhRicTrack : null
     });
@@ -4660,6 +4661,11 @@ function drawSkyplotView() {
 
 function getEffectiveTimeWarp() {
   if (state.timeWarpMode === "auto" && state.orbitResult) {
+    if (state.maneuverDemoActive) {
+      const m = state.maneuverStageInfo || evaluateManeuverTrajectoryAt(state.orbitResult, state.maneuverElapsedSec);
+      const targetWallSec = m.stage === 1 ? 4.5 : m.stage === 2 ? 14.0 : 7.5;
+      return Math.max(25, (m.stageDurSec || state.orbitResult.kinematics.periodSec) / targetWallSec);
+    }
     return Math.max(30, state.orbitResult.kinematics.periodSec / 25);
   }
   return state.timeWarp;
@@ -4679,7 +4685,7 @@ function animate(nowMs) {
     }
 
     let overrideVec = null;
-    if (state.sourceMode === "tle" && state.activeTleRaw) {
+    if (!state.maneuverDemoActive && state.sourceMode === "tle" && state.activeTleRaw) {
       try {
         const prop = propagateTLEToState(state.activeTleRaw, new Date(getSimUtcMs()));
         // Keep mean shape stable while updating instantaneous angular orientation & exact SGP4 state vector
@@ -4692,7 +4698,7 @@ function animate(nowMs) {
       }
     }
 
-    if (!overrideVec) {
+    if (!overrideVec && !state.maneuverDemoActive) {
       const { meanMotionRadPerSec } = state.orbitResult.kinematics;
       const { eccentricity, meanAnomalyDeg } = state.orbitResult.elements;
       const { nodalPrecessionDegPerDay, apsidalRotationDegPerDay } = state.orbitResult.perturbations;

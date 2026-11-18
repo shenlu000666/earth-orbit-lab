@@ -27,6 +27,7 @@ import {
   generatePassCalendarICS,
   checkEarthLineOfSight,
   solveSunSyncInclination,
+  sampleTransferCurvePoint,
   evaluateManeuverTrajectoryAt,
   solveRaanFromLocalTime,
   solveRepeatGroundTrackOrbit,
@@ -1208,11 +1209,88 @@ test("V9.0: LTAN/LTDN terminator solver, J2 repeat ground-track solver, space-we
   const maxI = Math.max(...ricLoop.map(p => Math.abs(p[1])));
   assert.ok(Math.abs(maxI / maxR - 2.0) < 0.05, `CW natural fly-around must satisfy 2:1 I/R ratio, got ${maxI / maxR}`);
 
-  // 6) PWA manifest, Worker bundle & Mobile Bottom-Sheet DOM parity
+  // 6) Exact 0.000 km maneuver transfer curve flushness & C0 boundary continuity across Ascending, Descending & Spiral
+  const ascGto = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 250,
+    apogeeAltKm: 35786,
+    inclinationDeg: 27.0,
+    raanDeg: 40,
+    argPerigeeDeg: 180,
+    targetAltKm: 35786,
+    targetInclinationDeg: 0,
+    ispSec: 315
+  });
+  const descSso = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 705,
+    apogeeAltKm: 705,
+    inclinationDeg: 98.21,
+    raanDeg: 20,
+    argPerigeeDeg: 90,
+    targetAltKm: 500,
+    targetInclinationDeg: 97.4,
+    ispSec: 315
+  });
+  const elecSpiral = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 500,
+    apogeeAltKm: 500,
+    inclinationDeg: 51.6,
+    raanDeg: 110,
+    argPerigeeDeg: 35,
+    targetAltKm: 1200,
+    targetInclinationDeg: 98.0,
+    ispSec: 1650,
+    spacecraftMassKg: 1000,
+    thrustMN: 200
+  });
+
+  for (const [label, orb] of [
+    ["ascending-inclined-GTO", ascGto],
+    ["descending-inclined-SSO", descSso],
+    ["edelbaum-inclined-spiral", elecSpiral]
+  ]) {
+    const mStart = evaluateManeuverTrajectoryAt(orb, 0);
+    const coastEndSec = mStart.stageDurSec;
+    const preBurn = evaluateManeuverTrajectoryAt(orb, coastEndSec - 1e-5);
+    const postBurn = evaluateManeuverTrajectoryAt(orb, coastEndSec + 1e-5);
+    const jump12Km = Math.hypot(
+      postBurn.rEciKm[0] - preBurn.rEciKm[0],
+      postBurn.rEciKm[1] - preBurn.rEciKm[1],
+      postBurn.rEciKm[2] - preBurn.rEciKm[2]
+    );
+    assert.ok(jump12Km < 0.05, `${label} Stage 1->2 boundary jump too large: ${jump12Km} km`);
+
+    const transferDurSec = postBurn.stageDurSec;
+    for (let k = 1; k < 20; k++) {
+      const tMid = coastEndSec + (k / 20) * transferDurSec;
+      const mMid = evaluateManeuverTrajectoryAt(orb, tMid);
+      assert.equal(mMid.stage, 2);
+      const curvePt = sampleTransferCurvePoint(orb, mMid.sCurve);
+      const devKm = Math.hypot(
+        mMid.rEciKm[0] - curvePt.rEci[0],
+        mMid.rEciKm[1] - curvePt.rEci[1],
+        mMid.rEciKm[2] - curvePt.rEci[2]
+      );
+      assert.ok(devKm < 1e-6, `${label} Stage 2 deviated from dashed transfer curve by ${devKm} km at k=${k}`);
+    }
+
+    const preCirc = evaluateManeuverTrajectoryAt(orb, coastEndSec + transferDurSec - 1e-5);
+    const postCirc = evaluateManeuverTrajectoryAt(orb, coastEndSec + transferDurSec + 1e-5);
+    const jump23Km = Math.hypot(
+      postCirc.rEciKm[0] - preCirc.rEciKm[0],
+      postCirc.rEciKm[1] - preCirc.rEciKm[1],
+      postCirc.rEciKm[2] - preCirc.rEciKm[2]
+    );
+    assert.ok(jump23Km < 0.05, `${label} Stage 2->3 boundary jump too large: ${jump23Km} km`);
+  }
+
+  // 7) PWA manifest, Worker bundle & Mobile Bottom-Sheet DOM parity
   const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8"));
   assert.ok(manifest.name.includes("v9.0"));
   const swSrc = readFileSync("public/sw.js", "utf8");
-  assert.ok(swSrc.includes("earth-orbit-lab-v9.0.0") && swSrc.includes("/dist/orbit-worker.js"));
+  assert.ok(swSrc.includes("earth-orbit-lab-v9.0.2") && swSrc.includes("/dist/orbit-worker.js"));
   const html = readFileSync("public/index.html", "utf8");
   assert.ok(html.includes('id="mobileSheetTabs"'));
   assert.ok(html.includes('id="rgtSolverDetails"'));

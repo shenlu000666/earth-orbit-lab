@@ -1,7 +1,15 @@
 import * as THREE from "./vendor/three-core.js";
 import { OrbitControls } from "./vendor/three-core.js";
 import { WORLD_LAND_RINGS } from "./vendor/world-land.js";
-import { EARTH, DEG2RAD, keplerianToECI, geodeticToECEF, eciToSubsatellitePoint } from "./orbit-engine.js";
+import {
+  EARTH,
+  DEG2RAD,
+  keplerianToECI,
+  geodeticToECEF,
+  eciToSubsatellitePoint,
+  sampleTransferCurvePoint,
+  evaluateManeuverTrajectoryAt
+} from "./orbit-engine.js";
 
 const R_EQ = EARTH.R_EQ;
 
@@ -1490,47 +1498,19 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     if (showTransfer) {
       const tPts = [];
       const targetIncRad = hoh.targetInclinationDeg * DEG2RAD;
+      const arcSteps = hoh.isLowThrust ? 432 : 192;
       if (hoh.isLowThrust) {
-        const spiralTurns = 9;
-        const spiralSteps = 432;
         transferArcLine.material.color.setHex(0x38bdf8);
         transferArcLine.material.dashSize = 0.038;
         transferArcLine.material.gapSize = 0.02;
-        for (let i = 0; i <= spiralSteps; i++) {
-          const frac = i / spiralSteps;
-          const aStep = el.semiMajorAxisKm + (hoh.targetRadiusKm - el.semiMajorAxisKm) * frac;
-          const eStep = el.eccentricity * (1 - frac);
-          const incStep = incRad + (targetIncRad - incRad) * frac;
-          const nuStep = frac * spiralTurns * 2 * Math.PI;
-          const { rEci } = keplerianToECI({
-            aKm: aStep,
-            e: eStep,
-            incRad: incStep,
-            raanRad,
-            argPerigeeRad: argpRad,
-            nuRad: nuStep
-          });
-          tPts.push(eciKmToVec3(rEci));
-        }
       } else {
-        const tArgpRad = hoh.transferArgPerigeeDeg * DEG2RAD;
         transferArcLine.material.color.setHex(0xfbbf24);
         transferArcLine.material.dashSize = 0.08;
         transferArcLine.material.gapSize = 0.05;
-        for (let i = 0; i <= 96; i++) {
-          const frac = i / 96;
-          const nu = frac * Math.PI;
-          const interpInc = incRad + (targetIncRad - incRad) * frac;
-          const { rEci } = keplerianToECI({
-            aKm: hoh.transferSemiMajorAxisKm,
-            e: hoh.transferEccentricity,
-            incRad: interpInc,
-            raanRad,
-            argPerigeeRad: tArgpRad,
-            nuRad: nu
-          });
-          tPts.push(eciKmToVec3(rEci));
-        }
+      }
+      for (let i = 0; i <= arcSteps; i++) {
+        const { rEci } = sampleTransferCurvePoint(orbitResult, i / arcSteps);
+        tPts.push(eciKmToVec3(rEci));
       }
       transferArcGeom.setFromPoints(tPts);
       transferArcLine.computeLineDistances();
@@ -1698,6 +1678,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       secondarySatellites = [],
       ghostEciKm = null,
       maneuverBurning = false,
+      maneuverElapsedSec = null,
       cpaMissSegment = null,
       lvlhRicTrack = null
     } = frameArgs || {};
@@ -1871,25 +1852,60 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     // Update Wide Glowing Orbit Motion Ribbon (zero-GC buffer fill)
     trailMesh.visible = Boolean(showMotionTrail);
     if (showMotionTrail) {
-      const incRad = el.inclinationDeg * DEG2RAD;
-      const raanRad = el.raanDeg * DEG2RAD;
-      const argpRad = el.argPerigeeDeg * DEG2RAD;
-      const nuHead = el.trueAnomalyDeg * DEG2RAD;
-      const spanRad = 78 * DEG2RAD;
-      for (let i = 0; i <= TRAIL_SEGMENTS; i++) {
-        if (i === TRAIL_SEGMENTS) {
-          trailCenterPts[i].copy(satVec);
+      if (Number.isFinite(maneuverElapsedSec)) {
+        // Sample trailing points along the exact 3-stage maneuver curve (uniform in curve arc for zero sagitta!)
+        const curM = evaluateManeuverTrajectoryAt(orbitResult, maneuverElapsedSec);
+        if (curM.stage === 2) {
+          const sHead = curM.sCurve;
+          const sSpan = Math.min(sHead, hoh.isLowThrust ? 0.08 : 0.22);
+          for (let i = 0; i <= TRAIL_SEGMENTS; i++) {
+            if (i === TRAIL_SEGMENTS || sSpan <= 1e-4) {
+              trailCenterPts[i].copy(satVec);
+            } else {
+              const sPast = sHead - (1 - i / TRAIL_SEGMENTS) * sSpan;
+              const { rEci } = sampleTransferCurvePoint(orbitResult, sPast);
+              trailCenterPts[i].set(rEci[0] / R_EQ, rEci[2] / R_EQ, -rEci[1] / R_EQ);
+            }
+          }
         } else {
-          const nuVal = nuHead - (1 - i / TRAIL_SEGMENTS) * spanRad;
-          const { rEci } = keplerianToECI({
-            aKm: el.semiMajorAxisKm,
-            e: el.eccentricity,
-            incRad,
-            raanRad,
-            argPerigeeRad: argpRad,
-            nuRad: nuVal
-          });
-          trailCenterPts[i].set(rEci[0] / R_EQ, rEci[2] / R_EQ, -rEci[1] / R_EQ);
+          const cycleSec = curM.cycleSec || 7200;
+          const tInCycle = ((maneuverElapsedSec % cycleSec) + cycleSec) % cycleSec;
+          const maxStageSpan =
+            curM.stage === 1
+              ? Math.min(curM.stageElapsedSec, curM.stageDurSec * 0.42)
+              : Math.min(curM.stageElapsedSec, (curM.targetPeriodSec || curM.stageDurSec) * 0.16);
+          const spanSec = Math.min(tInCycle, maxStageSpan);
+          for (let i = 0; i <= TRAIL_SEGMENTS; i++) {
+            if (i === TRAIL_SEGMENTS || spanSec <= 0.5) {
+              trailCenterPts[i].copy(satVec);
+            } else {
+              const mPast = evaluateManeuverTrajectoryAt(orbitResult, tInCycle - (1 - i / TRAIL_SEGMENTS) * spanSec);
+              const r = mPast.rEciKm;
+              trailCenterPts[i].set(r[0] / R_EQ, r[2] / R_EQ, -r[1] / R_EQ);
+            }
+          }
+        }
+      } else {
+        const incRad = el.inclinationDeg * DEG2RAD;
+        const raanRad = el.raanDeg * DEG2RAD;
+        const argpRad = el.argPerigeeDeg * DEG2RAD;
+        const nuHead = el.trueAnomalyDeg * DEG2RAD;
+        const spanRad = 78 * DEG2RAD;
+        for (let i = 0; i <= TRAIL_SEGMENTS; i++) {
+          if (i === TRAIL_SEGMENTS) {
+            trailCenterPts[i].copy(satVec);
+          } else {
+            const nuVal = nuHead - (1 - i / TRAIL_SEGMENTS) * spanRad;
+            const { rEci } = keplerianToECI({
+              aKm: el.semiMajorAxisKm,
+              e: el.eccentricity,
+              incRad,
+              raanRad,
+              argPerigeeRad: argpRad,
+              nuRad: nuVal
+            });
+            trailCenterPts[i].set(rEci[0] / R_EQ, rEci[2] / R_EQ, -rEci[1] / R_EQ);
+          }
         }
       }
 
