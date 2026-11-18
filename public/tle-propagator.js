@@ -9,7 +9,8 @@ import {
   eciToSubsatellitePoint,
   scanPassesWithEvaluator,
   evaluateGroundNetworkCoverage,
-  checkEarthLineOfSight
+  checkEarthLineOfSight,
+  evaluateConjunctionRiskPc
 } from "./orbit-engine.js";
 
 const INV_60 = 1 / 60;
@@ -244,6 +245,7 @@ export function sampleTLEOrbitProfile(rawText, startUtcMs = Date.now(), steps = 
     samples.push({
       tSec,
       rEciKm: rEci,
+      vEciKmS: vEci,
       altKm: sub.altKm,
       speedKmS,
       latDeg: sub.latDeg,
@@ -367,7 +369,9 @@ export function findClosestApproach({
       v2,
       rDotV,
       r1: p.rEciKm,
-      r2: [pv.position.x, pv.position.y, pv.position.z]
+      v1: p.vEciKmS || [0, 7.5, 0],
+      r2: [pv.position.x, pv.position.y, pv.position.z],
+      v2Vec: [pv.velocity.x, pv.velocity.y, pv.velocity.z]
     };
   };
 
@@ -411,6 +415,13 @@ export function findClosestApproach({
   }
 
   const los = checkEarthLineOfSight(best.r1, best.r2, 50);
+  const risk = evaluateConjunctionRiskPc({
+    r1Km: best.r1,
+    v1KmS: best.v1,
+    r2Km: best.r2,
+    v2KmS: best.v2Vec,
+    cpaOffsetSec: best.dtSec
+  });
   return {
     minRangeKm: Math.sqrt(best.d2),
     cpaOffsetSec: best.dtSec,
@@ -419,7 +430,13 @@ export function findClosestApproach({
     unobstructed: los.unobstructed,
     minTangentAltKm: los.minTangentAltKm,
     primaryEciKm: best.r1,
-    secondaryEciKm: best.r2
+    secondaryEciKm: best.r2,
+    pc: risk?.pc ?? 0,
+    riskLevel: risk?.riskLevel ?? "green",
+    riskLabel: risk?.riskLabel ?? "绿色安全",
+    mahalanobisDist: risk?.mahalanobisDist ?? 99,
+    sigmaRicKm: risk?.sigmaRicKm ?? [0.1, 0.5, 0.2],
+    cam: risk?.cam ?? null
   };
 }
 
@@ -474,7 +491,9 @@ export function scanTLEConjunction24h(
   let bestD2 = Infinity;
   let bestV2 = 0;
   let bestAx = 0, bestAy = 0, bestAz = 0;
+  let bestAvx = 0, bestAvy = 7.5, bestAvz = 0;
   let bestBx = 0, bestBy = 0, bestBz = 0;
+  let bestBvx = -7.5, bestBvy = 0, bestBvz = 0;
 
   let dt = 0;
   while (dt <= totalSec) {
@@ -508,7 +527,9 @@ export function scanTLEConjunction24h(
           bestDt = dt;
           bestV2 = v2;
           bestAx = ax; bestAy = ay; bestAz = az;
+          bestAvx = avx; bestAvy = avy; bestAvz = avz;
           bestBx = bx; bestBy = by; bestBz = bz;
+          bestBvx = pvB.velocity.x; bestBvy = pvB.velocity.y; bestBvz = pvB.velocity.z;
         }
 
         // Exact 2nd-order Taylor acceleration bound: ||r(t+s)|| >= ||r0 + v0*s|| - 0.5*aMax*s^2
@@ -582,7 +603,9 @@ export function scanTLEConjunction24h(
         bestDt = t;
         bestV2 = v2;
         bestAx = ax; bestAy = ay; bestAz = az;
+        bestAvx = avx; bestAvy = avy; bestAvz = avz;
         bestBx = bx; bestBy = by; bestBz = bz;
+        bestBvx = pvB.velocity.x; bestBvy = pvB.velocity.y; bestBvz = pvB.velocity.z;
       }
       if (v2 <= 1e-9) break;
       const rDotV = dx * dvx + dy * dvy + dz * dvz;
@@ -593,7 +616,16 @@ export function scanTLEConjunction24h(
     }
   }
 
-  const los = checkEarthLineOfSight([bestAx, bestAy, bestAz], [bestBx, bestBy, bestBz], 50);
+  const primaryEciKm = [bestAx, bestAy, bestAz];
+  const secondaryEciKm = [bestBx, bestBy, bestBz];
+  const los = checkEarthLineOfSight(primaryEciKm, secondaryEciKm, 50);
+  const risk = evaluateConjunctionRiskPc({
+    r1Km: primaryEciKm,
+    v1KmS: [bestAvx, bestAvy, bestAvz],
+    r2Km: secondaryEciKm,
+    v2KmS: [bestBvx, bestBvy, bestBvz],
+    cpaOffsetSec: bestDt
+  });
   return {
     minRangeKm: Math.sqrt(bestD2),
     cpaOffsetSec: bestDt,
@@ -601,7 +633,13 @@ export function scanTLEConjunction24h(
     relSpeedKmS: Math.sqrt(bestV2),
     unobstructed: los.unobstructed,
     minTangentAltKm: los.minTangentAltKm,
-    primaryEciKm: [bestAx, bestAy, bestAz],
-    secondaryEciKm: [bestBx, bestBy, bestBz]
+    primaryEciKm,
+    secondaryEciKm,
+    pc: risk?.pc ?? 0,
+    riskLevel: risk?.riskLevel ?? "green",
+    riskLabel: risk?.riskLabel ?? "绿色安全",
+    mahalanobisDist: risk?.mahalanobisDist ?? 99,
+    sigmaRicKm: risk?.sigmaRicKm ?? [0.1, 0.5, 0.2],
+    cam: risk?.cam ?? null
   };
 }

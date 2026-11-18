@@ -3,12 +3,43 @@
  * Shared ES module used by both Cloudflare Worker Edge API and Browser UI.
  */
 
+import {
+  J3_EARTH,
+  solveFrozenOrbit,
+  computeJ2J3ApsidalDriftDegPerDay,
+  optimizeAdvancedManeuver,
+  propagateUniversalKepler,
+  solveLambertUniversal,
+  planLambertRendezvous,
+  evaluateConjunctionRiskPc,
+  evaluateRfLinkBudget,
+  estimatePassDataVolumeGB,
+  enrichProfileWithRfAndEps,
+  computeConstellationDOP
+} from "./modules/astrodynamics-v10.js";
+
+export {
+  J3_EARTH,
+  solveFrozenOrbit,
+  computeJ2J3ApsidalDriftDegPerDay,
+  optimizeAdvancedManeuver,
+  propagateUniversalKepler,
+  solveLambertUniversal,
+  planLambertRendezvous,
+  evaluateConjunctionRiskPc,
+  evaluateRfLinkBudget,
+  estimatePassDataVolumeGB,
+  enrichProfileWithRfAndEps,
+  computeConstellationDOP
+};
+
 export const EARTH = Object.freeze({
   MU: 398600.4418,             // Standard gravitational parameter [km^3/s^2]
   R_EQ: 6378.137,              // WGS-84 equatorial radius [km]
   R_POLAR: 6356.7523142,       // WGS-84 polar radius [km]
   FLATTENING: 1 / 298.257223563, // WGS-84 flattening f
   J2: 1.08262668e-3,           // Second zonal harmonic coefficient
+  J3: J3_EARTH,                // Third zonal harmonic coefficient (pear-shaped asymmetry)
   OMEGA_E: 7.2921150e-5,       // Earth rotation rate [rad/s]
   SIDEREAL_DAY: 86164.0905,    // Sidereal day [s]
   SOLAR_DAY: 86400.0           // Solar day [s]
@@ -995,6 +1026,7 @@ export function sampleOrbitProfile(orbitResult, rSunEciKm = null, steps = 120, s
     samples.push({
       tSec,
       rEciKm: rEci,
+      vEciKmS: vEci,
       altKm: sub.altKm,
       speedKmS,
       latDeg: sub.latDeg,
@@ -1289,6 +1321,13 @@ export function calculateOrbit(rawInput = {}) {
     perturbations: {
       nodalPrecessionDegPerDay,
       apsidalRotationDegPerDay,
+      apsidalRotationJ2J3DegPerDay: computeJ2J3ApsidalDriftDegPerDay({
+        semiMajorAxisKm: aKm,
+        eccentricity: e,
+        inclinationDeg,
+        argPerigeeDeg
+      }),
+      frozenOrbit: solveFrozenOrbit({ semiMajorAxisKm: aKm, inclinationDeg }),
       isSunSync: Math.abs(nodalPrecessionDegPerDay - 0.9856) < 0.08
     },
     drag,
@@ -1319,7 +1358,15 @@ export function calculateOrbit(rawInput = {}) {
       propellantMassKg,
       spiralTransferDays,
       transferTimeMin: transferTimeSec / 60,
-      transferTimeHours: transferTimeSec / 3600
+      transferTimeHours: transferTimeSec / 3600,
+      advancedOpt: optimizeAdvancedManeuver({
+        rInitialKm: rInitialTransferKm,
+        rTargetKm,
+        inclinationDeg,
+        targetInclinationDeg,
+        vInitialBurnKmS: vInitAtPerigee,
+        ispSec
+      })
     }
   };
 }
@@ -1399,7 +1446,7 @@ export function generateWalkerConstellation(
   minElevationDeg = 10
 ) {
   if (totalSats <= 1) {
-    return { satellites: [], planeRings: [], visibleAtStationCount: 0 };
+    return { satellites: [], planeRings: [], visibleAtStationCount: 0, stationDop: null };
   }
   const T = Math.max(2, Math.round(totalSats));
   const P = Math.max(1, Math.min(T, Math.round(planes)));
@@ -1419,6 +1466,7 @@ export function generateWalkerConstellation(
   const argPerigeeRad = argPerigeeDeg * DEG2RAD;
   const satellites = [];
   const planeRings = [];
+  const visibleLooks = [];
   let visibleAtStationCount = 0;
 
   for (let p = 0; p < P; p++) {
@@ -1443,7 +1491,10 @@ export function generateWalkerConstellation(
       if (station) {
         const look = computeTopocentricLookAngles(rEci, gmstRad, station, minElevationDeg);
         visible = look.visible;
-        if (visible) visibleAtStationCount++;
+        if (visible) {
+          visibleAtStationCount++;
+          visibleLooks.push({ azimuthDeg: look.azimuthDeg, elevationDeg: look.elevationDeg });
+        }
       }
       satellites.push({
         planeIndex: p,
@@ -1457,7 +1508,12 @@ export function generateWalkerConstellation(
     }
   }
 
-  return { satellites, planeRings, visibleAtStationCount };
+  return {
+    satellites,
+    planeRings,
+    visibleAtStationCount,
+    stationDop: station ? computeConstellationDOP(visibleLooks) : null
+  };
 }
 
 /**
@@ -2100,6 +2156,8 @@ export function evaluateWalkerLatitudeCoverage(
   let global1Acc = 0;
   let global4Acc = 0;
   let globalMeanAcc = 0;
+  let pdopAcc = 0;
+  let pdopWeightSum = 0;
   const samplesPerLat = nPhases * nLons;
 
   for (let lat = -90; lat <= 90; lat += latStepDeg) {
@@ -2111,11 +2169,14 @@ export function evaluateWalkerLatitudeCoverage(
     let sumVis = 0;
     let cnt1 = 0;
     let cnt4 = 0;
+    let repLooks = null;
 
     for (let li = 0; li < nLons; li++) {
       const lam = (li / nLons) * 2 * Math.PI;
-      const ux = cosPhi * Math.cos(lam);
-      const uy = cosPhi * Math.sin(lam);
+      const cosLam = Math.cos(lam);
+      const sinLam = Math.sin(lam);
+      const ux = cosPhi * cosLam;
+      const uy = cosPhi * sinLam;
       const uz = sinPhi;
       const gx = rEarth * ux;
       const gy = rEarth * uy;
@@ -2123,6 +2184,8 @@ export function evaluateWalkerLatitudeCoverage(
 
       for (let ph = 0; ph < nPhases; ph++) {
         let vis = 0;
+        const captureDop = repLooks === null && li === 0 && ph === 0;
+        const looksBuf = captureDop ? [] : null;
         const base = ph * actualT * 3;
         for (let k = 0; k < actualT; k++) {
           const off = base + k * 3;
@@ -2132,25 +2195,48 @@ export function evaluateWalkerLatitudeCoverage(
           const upDot = dx * ux + dy * uy + dz * uz;
           if (upDot > 0) {
             const dLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (upDot >= sinElMin * dLen) vis++;
+            if (upDot >= sinElMin * dLen) {
+              vis++;
+              if (looksBuf) {
+                const east = -sinLam * dx + cosLam * dy;
+                const north = -sinPhi * cosLam * dx - sinPhi * sinLam * dy + cosPhi * dz;
+                looksBuf.push({
+                  azimuthDeg: normalizeDeg(Math.atan2(east, north) * RAD2DEG),
+                  elevationDeg: Math.asin(clamp(upDot / dLen, -1, 1)) * RAD2DEG
+                });
+              }
+            }
           }
         }
+        if (looksBuf && looksBuf.length >= 4) repLooks = looksBuf;
         sumVis += vis;
         if (vis >= 1) cnt1++;
         if (vis >= 4) cnt4++;
       }
     }
 
+    const dop = repLooks ? computeConstellationDOP(repLooks) : null;
     const meanVisible = sumVis / samplesPerLat;
     const cov1Pct = (cnt1 / samplesPerLat) * 100;
     const cov4Pct = (cnt4 / samplesPerLat) * 100;
-    bands.push({ latDeg: lat, meanVisible, cov1Pct, cov4Pct });
+    bands.push({
+      latDeg: lat,
+      meanVisible,
+      cov1Pct,
+      cov4Pct,
+      pdop: dop?.feasible ? dop.pdop : null,
+      gdop: dop?.feasible ? dop.gdop : null
+    });
 
     const areaW = Math.max(0.04, cosPhi);
     weightSum += areaW;
     global1Acc += cov1Pct * areaW;
     global4Acc += cov4Pct * areaW;
     globalMeanAcc += meanVisible * areaW;
+    if (dop?.feasible && dop.pdop < 25) {
+      pdopAcc += dop.pdop * areaW;
+      pdopWeightSum += areaW;
+    }
   }
 
   return {
@@ -2159,6 +2245,7 @@ export function evaluateWalkerLatitudeCoverage(
     global1FoldPct: global1Acc / weightSum,
     global4FoldPct: global4Acc / weightSum,
     globalMeanVisible: globalMeanAcc / weightSum,
+    globalMeanPdop: pdopWeightSum > 0 ? pdopAcc / pdopWeightSum : null,
     bands
   };
 }

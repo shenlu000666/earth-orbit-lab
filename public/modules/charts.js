@@ -13,12 +13,57 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
   let cachedLayer = null;
   let cachedKey = "";
 
-  let cachedMeta = { minAlt: 0, maxAlt: 1000, minSpd: 0, maxSpd: 10 };
+  let cachedMeta = { minA: 0, maxA: 1000, minB: 0, maxB: 10, mode: "kinematics" };
 
-  function ensureStaticProfileLayer(W, H, dpr, theme, samples, periodSec) {
-    const firstAlt = samples[0]?.altKm?.toFixed(2) || "0";
-    const midAlt = samples[Math.floor(samples.length / 2)]?.altKm?.toFixed(2) || "0";
-    const key = `${W}x${H}@${dpr}:${theme}:${samples.length}:${firstAlt}:${midAlt}:${Math.round(periodSec)}`;
+  function getSeriesAccessors(mode) {
+    if (mode === "rf") {
+      return {
+        valA: s => Number(s.linkMarginDb ?? -20),
+        valB: s => Number(s.dopplerKhz ?? 0),
+        unitA: "dB",
+        unitB: "kHz",
+        fmtA: v => `${v >= 0 ? "+" : ""}${fmt(v, 1)}`,
+        fmtB: v => `${v >= 0 ? "+" : ""}${fmt(v, 1)}`,
+        minSpanA: 8,
+        minSpanB: 4,
+        clampMinZeroA: false,
+        clampMinZeroB: false
+      };
+    }
+    if (mode === "eps") {
+      return {
+        valA: s => Number(s.batterySocPct ?? 90),
+        valB: s => Number(s.solarPowerW ?? 0),
+        unitA: "%SoC",
+        unitB: "W",
+        fmtA: v => `${fmt(v, 1)}`,
+        fmtB: v => `${Math.round(v)}`,
+        minSpanA: 6,
+        minSpanB: 200,
+        clampMinZeroA: true,
+        clampMinZeroB: true
+      };
+    }
+    return {
+      valA: s => Number(s.altKm ?? 0),
+      valB: s => Number(s.speedKmS ?? 0),
+      unitA: "km",
+      unitB: "km/s",
+      fmtA: v => `${Math.round(v)}`,
+      fmtB: v => `${fmt(v, 2)}`,
+      minSpanA: 20,
+      minSpanB: 0.08,
+      clampMinZeroA: true,
+      clampMinZeroB: true
+    };
+  }
+
+  function ensureStaticProfileLayer(W, H, dpr, theme, samples, periodSec, mode = "kinematics") {
+    const acc = getSeriesAccessors(mode);
+    const firstA = acc.valA(samples[0] || {}).toFixed(2);
+    const midA = acc.valA(samples[Math.floor(samples.length / 2)] || {}).toFixed(2);
+    const firstB = acc.valB(samples[0] || {}).toFixed(2);
+    const key = `${W}x${H}@${dpr}:${theme}:${mode}:${samples.length}:${firstA}:${midA}:${firstB}:${Math.round(periodSec)}`;
     if (cachedLayer && cachedKey === key) {
       return cachedLayer;
     }
@@ -33,39 +78,43 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     octx.fillStyle = pal.chartBg;
     octx.fillRect(0, 0, W, H);
 
-    const padL = 48;
-    const padR = 48;
+    const padL = 50;
+    const padR = 52;
     const padT = 18;
     const padB = 26;
     const plotW = Math.max(60, W - padL - padR);
     const plotH = Math.max(50, H - padT - padB);
 
-    let minAlt = Infinity;
-    let maxAlt = -Infinity;
-    let minSpd = Infinity;
-    let maxSpd = -Infinity;
-    let minAltIdx = 0;
-    let maxAltIdx = 0;
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let minB = Infinity;
+    let maxB = -Infinity;
+    let minAIdx = 0;
+    let maxAIdx = 0;
     samples.forEach((s, i) => {
-      if (s.altKm < minAlt) {
-        minAlt = s.altKm;
-        minAltIdx = i;
+      const a = acc.valA(s);
+      const b = acc.valB(s);
+      if (a < minA) {
+        minA = a;
+        minAIdx = i;
       }
-      if (s.altKm > maxAlt) {
-        maxAlt = s.altKm;
-        maxAltIdx = i;
+      if (a > maxA) {
+        maxA = a;
+        maxAIdx = i;
       }
-      if (s.speedKmS < minSpd) minSpd = s.speedKmS;
-      if (s.speedKmS > maxSpd) maxSpd = s.speedKmS;
+      if (b < minB) minB = b;
+      if (b > maxB) maxB = b;
     });
-    const rawAltDelta = maxAlt - minAlt;
-    const altSpan = Math.max(20, rawAltDelta);
-    const spdSpan = Math.max(0.08, maxSpd - minSpd);
-    minAlt = Math.max(0, minAlt - altSpan * 0.14);
-    maxAlt += altSpan * 0.16;
-    minSpd = Math.max(0, minSpd - spdSpan * 0.14);
-    maxSpd += spdSpan * 0.16;
-    cachedMeta = { minAlt, maxAlt, minSpd, maxSpd };
+    const rawADelta = maxA - minA;
+    const spanA = Math.max(acc.minSpanA, rawADelta);
+    const spanB = Math.max(acc.minSpanB, maxB - minB);
+    minA = acc.clampMinZeroA ? Math.max(0, minA - spanA * 0.14) : minA - spanA * 0.14;
+    maxA = mode === "eps" ? Math.min(102, maxA + spanA * 0.16) : maxA + spanA * 0.16;
+    if (maxA - minA < 1e-3) maxA = minA + 1;
+    minB = acc.clampMinZeroB ? Math.max(0, minB - spanB * 0.14) : minB - spanB * 0.14;
+    maxB += spanB * 0.16;
+    if (maxB - minB < 1e-3) maxB = minB + 1;
+    cachedMeta = { minA, maxA, minB, maxB, mode };
 
     // Conical Earth shadow umbra intervals
     octx.fillStyle = pal.chartShadowFill;
@@ -95,7 +144,21 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
       octx.stroke();
     }
 
-    // Altitude vertical area gradient fill (SpaceX / Kayhan telemetry aesthetic)
+    // RF Mode: Draw 0 dB Link-Closure Threshold Reference Line
+    if (mode === "rf" && minA < 0 && maxA > 0) {
+      const yZero = padT + (1 - (0 - minA) / (maxA - minA)) * plotH;
+      octx.save();
+      octx.strokeStyle = theme === "paper" ? "rgba(5, 150, 105, 0.65)" : "rgba(52, 211, 153, 0.58)";
+      octx.setLineDash([4, 3]);
+      octx.lineWidth = 1.05;
+      octx.beginPath();
+      octx.moveTo(padL, yZero);
+      octx.lineTo(padL + plotW, yZero);
+      octx.stroke();
+      octx.restore();
+    }
+
+    // Primary Left-Axis Series Area Fill
     const altGrad = octx.createLinearGradient(0, padT, 0, padT + plotH);
     altGrad.addColorStop(0, theme === "paper" ? "rgba(2, 132, 199, 0.20)" : "rgba(56, 189, 248, 0.24)");
     altGrad.addColorStop(1, theme === "paper" ? "rgba(2, 132, 199, 0.01)" : "rgba(56, 189, 248, 0.0)");
@@ -103,7 +166,7 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     octx.beginPath();
     samples.forEach((s, idx) => {
       const x = padL + (idx / (samples.length - 1)) * plotW;
-      const y = padT + (1 - (s.altKm - minAlt) / (maxAlt - minAlt)) * plotH;
+      const y = padT + (1 - (acc.valA(s) - minA) / (maxA - minA)) * plotH;
       if (idx === 0) octx.moveTo(x, y);
       else octx.lineTo(x, y);
     });
@@ -112,35 +175,35 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     octx.closePath();
     octx.fill();
 
-    // Altitude curve
+    // Primary Left-Axis Curve
     octx.strokeStyle = pal.chartAltLine;
     octx.lineWidth = 2.0;
     octx.beginPath();
     samples.forEach((s, idx) => {
       const x = padL + (idx / (samples.length - 1)) * plotW;
-      const y = padT + (1 - (s.altKm - minAlt) / (maxAlt - minAlt)) * plotH;
+      const y = padT + (1 - (acc.valA(s) - minA) / (maxA - minA)) * plotH;
       if (idx === 0) octx.moveTo(x, y);
       else octx.lineTo(x, y);
     });
     octx.stroke();
 
-    // Speed curve
+    // Secondary Right-Axis Curve
     octx.strokeStyle = pal.chartSpdLine;
     octx.lineWidth = 1.65;
     octx.beginPath();
     samples.forEach((s, idx) => {
       const x = padL + (idx / (samples.length - 1)) * plotW;
-      const y = padT + (1 - (s.speedKmS - minSpd) / (maxSpd - minSpd)) * plotH;
+      const y = padT + (1 - (acc.valB(s) - minB) / (maxB - minB)) * plotH;
       if (idx === 0) octx.moveTo(x, y);
       else octx.lineTo(x, y);
     });
     octx.stroke();
 
-    // Perigee (P) & Apogee (A) Extrema Callout Anchors when eccentricity/oblateness produces > 1.2 km delta
-    if (rawAltDelta > 1.2) {
+    // Perigee (P) & Apogee (A) Extrema Callout Anchors in kinematics mode
+    if (mode === "kinematics" && rawADelta > 1.2) {
       const drawExtremaPin = (idx, tag, col) => {
         const px = padL + (idx / (samples.length - 1)) * plotW;
-        const py = padT + (1 - (samples[idx].altKm - minAlt) / (maxAlt - minAlt)) * plotH;
+        const py = padT + (1 - (acc.valA(samples[idx]) - minA) / (maxA - minA)) * plotH;
         octx.fillStyle = col;
         octx.beginPath();
         octx.arc(px, py, 3.1, 0, Math.PI * 2);
@@ -148,18 +211,18 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
         octx.font = "bold 9.5px 'JetBrains Mono', monospace";
         octx.fillText(tag, Math.min(padL + plotW - 10, Math.max(padL + 2, px - 3)), py > padT + 14 ? py - 5 : py + 11);
       };
-      drawExtremaPin(minAltIdx, "P", "#10b981");
-      drawExtremaPin(maxAltIdx, "A", "#fb7185");
+      drawExtremaPin(minAIdx, "P", "#10b981");
+      drawExtremaPin(maxAIdx, "A", "#fb7185");
     }
 
     octx.font = "10px 'JetBrains Mono', Consolas, monospace";
     octx.fillStyle = pal.chartAltLine;
-    octx.fillText(`${Math.round(maxAlt)}`, 6, padT + 8);
-    octx.fillText(`${Math.round(minAlt)} km`, 4, padT + plotH);
+    octx.fillText(acc.fmtA(maxA), 4, padT + 8);
+    octx.fillText(`${acc.fmtA(minA)} ${acc.unitA}`, 3, padT + plotH);
 
     octx.fillStyle = pal.chartSpdLine;
-    octx.fillText(`${fmt(maxSpd, 2)}`, padL + plotW + 5, padT + 8);
-    octx.fillText(`${fmt(minSpd, 2)} km/s`, padL + plotW + 4, padT + plotH);
+    octx.fillText(acc.fmtB(maxB), padL + plotW + 4, padT + 8);
+    octx.fillText(`${acc.fmtB(minB)} ${acc.unitB}`, padL + plotW + 3, padT + plotH);
 
     octx.fillStyle = pal.axisLabel;
     octx.fillText("t=0", padL, H - 7);
@@ -173,7 +236,7 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     return off;
   }
 
-  function render(canvas, { theme = "dark", orbitProfile, orbitResult, hoverProfileSample }) {
+  function render(canvas, { theme = "dark", profileMode = "kinematics", orbitProfile, orbitResult, hoverProfileSample }) {
     const { ctx, W, H, dpr } = prepareHiDPICanvas(canvas, 680 / 200);
     const samples = orbitProfile?.samples || [];
     if (!samples.length || !orbitResult) {
@@ -181,13 +244,15 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
       return;
     }
 
+    const mode = profileMode === "rf" || profileMode === "eps" ? profileMode : "kinematics";
+    const acc = getSeriesAccessors(mode);
     const pal = getThemePalette(theme);
     const periodSec = orbitResult.kinematics.periodSec || 1;
-    const base = ensureStaticProfileLayer(W, H, dpr, theme, samples, periodSec);
+    const base = ensureStaticProfileLayer(W, H, dpr, theme, samples, periodSec, mode);
     ctx.drawImage(base, 0, 0, W, H);
 
-    const padL = 48;
-    const padR = 48;
+    const padL = 50;
+    const padR = 52;
     const padT = 18;
     const padB = 26;
     const plotW = Math.max(60, W - padL - padR);
@@ -204,25 +269,24 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Live riding beads on Altitude & Speed curves
     const curIdx = Math.min(samples.length - 1, Math.max(0, Math.round(curFrac * (samples.length - 1))));
     const curSample = samples[curIdx];
     if (curSample) {
-      const { minAlt, maxAlt, minSpd, maxSpd } = cachedMeta;
-      const altY = padT + (1 - (curSample.altKm - minAlt) / Math.max(1e-6, maxAlt - minAlt)) * plotH;
-      const spdY = padT + (1 - (curSample.speedKmS - minSpd) / Math.max(1e-6, maxSpd - minSpd)) * plotH;
+      const { minA, maxA, minB, maxB } = cachedMeta;
+      const aY = padT + (1 - (acc.valA(curSample) - minA) / Math.max(1e-6, maxA - minA)) * plotH;
+      const bY = padT + (1 - (acc.valB(curSample) - minB) / Math.max(1e-6, maxB - minB)) * plotH;
       ctx.fillStyle = "rgba(56, 189, 248, 0.30)";
       ctx.beginPath();
-      ctx.arc(curX, altY, 6.5, 0, Math.PI * 2);
+      ctx.arc(curX, aY, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = pal.chartAltLine;
       ctx.beginPath();
-      ctx.arc(curX, altY, 3.1, 0, Math.PI * 2);
+      ctx.arc(curX, aY, 3.1, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = pal.chartSpdLine;
       ctx.beginPath();
-      ctx.arc(curX, spdY, 2.7, 0, Math.PI * 2);
+      ctx.arc(curX, bY, 2.7, 0, Math.PI * 2);
       ctx.fill();
     }
 

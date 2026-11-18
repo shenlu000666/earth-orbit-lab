@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#03060d" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v9.0）：液态玻璃与极简双引擎、SSO/LTAN地方时与严格回归轨道反解、空间天气三档阻力、LVLH相对伴飞与48h碰撞预警。"
+    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v10.0）：Lambert双星追赶交会、最优分拆与双椭圆变轨、B-Plane协方差碰撞概率Pc与规避脉冲、端到端RF链路预算与GNSS DOP。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="EARTH ORBIT LAB v9.0 · 地球卫星轨道与空间态势座舱" />
+  <meta property="og:title" content="EARTH ORBIT LAB v10.0 · 地球卫星轨道与空间态势座舱" />
   <meta
     property="og:description"
-    content="液态玻璃与极简双引擎 · SSO地方时/回归轨反解 · LVLH伴飞与Walker覆盖率 · 48h边缘CPA筛查。"
+    content="Lambert三维交会 · B-Plane碰撞概率Pc与规避脉冲 · 端到端链路预算与多模态剖面仪 · 冻轨与GNSS DOP。"
   />
   <meta property="og:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -23,7 +23,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>EARTH ORBIT LAB · 地球卫星轨道与测控态势座舱</title>
-  <link rel="stylesheet" href="/styles.css?v=9.0.1" />
+  <link rel="stylesheet" href="/styles.css?v=10.0.0" />
 </head>
 <body data-layout="hud" data-fx="liquid" data-msheet="console">
   <!-- Precision Monoline Aerospace SVG Icon Sprite Sheet (Zero System Emojis) -->
@@ -178,7 +178,7 @@
         <div class="brand-title-row">
           <span class="mission-code">EARTH ORBIT LAB</span>
           <h1>地球卫星轨道与测控座舱</h1>
-          <span class="version-tag">v9.0</span>
+          <span class="version-tag">v10.0</span>
         </div>
       </div>
       <button
@@ -738,6 +738,22 @@
                 </div>
               </div>
               <input type="range" id="argPerigeeRange" min="0" max="360" step="0.5" value="30" />
+              <div class="anchor-chips inc-smart-chips" aria-label="近地点幅角与冻轨一键求解">
+                <button
+                  type="button"
+                  id="autoFrozenOrbitBtn"
+                  class="chip-btn chip-accent"
+                  title="按 J₂ + J₃ 地球梨形非球形摄动平衡反解冻结偏心率 e_frozen 并锁定 ω = 90°（消除近地点漂移）"
+                >
+                  一键冻轨 (ω=90°)
+                </button>
+                <button type="button" class="chip-btn" data-argp-snap="270" title="远地点驻留北半球高纬上空 (Molniya 闪电轨 ω = 270°)">
+                  驻北 270°
+                </button>
+                <button type="button" class="chip-btn" data-argp-snap="0" title="升交点处经过近地点 (ω = 0°)">
+                  升交点 0°
+                </button>
+              </div>
             </div>
 
             <div class="field">
@@ -921,6 +937,7 @@
               <span id="walkerCovSummary">全球 1重通信 —% · 4重导航 —%</span>
               <small>纬度 -90°…+90°</small>
             </div>
+            <div id="walkerDopBadge" class="isl-row" style="font-size:11px;margin-bottom:4px;"></div>
             <canvas
               id="walkerLatCanvas"
               width="300"
@@ -1015,6 +1032,8 @@
             </div>
           </div>
 
+          <div id="maneuverAdvOptBox" class="isl-readout hidden" role="status"></div>
+
           <label class="checkbox-row" for="showTransferToggle">
             <input type="checkbox" id="showTransferToggle" checked />
             <span>在 3D 视图同屏渲染转移轨迹与目标圆轨</span>
@@ -1025,6 +1044,29 @@
             <span id="maneuverDemoBtnLabel">动态演示三阶段变轨飞行</span>
           </button>
           <div id="maneuverDemoBanner" class="maneuver-demo-banner hidden" role="status" aria-live="polite"></div>
+
+          <details id="lambertPlannerDetails" class="custom-station-box">
+            <summary>
+              <svg class="ico"><use href="#i-vector"></use></svg>
+              <span>双星追赶交会求解器 (Lambert 三维拦截弧)</span>
+            </summary>
+            <div class="custom-station-form">
+              <div class="field">
+                <label for="lambertTargetSelect">目标在轨交会航天器</label>
+                <select id="lambertTargetSelect" class="select-full"></select>
+              </div>
+              <div class="rgt-custom-row">
+                <div class="num-wrap">
+                  <input type="number" id="lambertTofMinInput" min="5" max="1440" step="2" value="48" aria-label="交会转移时长(分钟)" />
+                  <span>min</span>
+                </div>
+                <button type="button" id="solveLambertBtn" class="btn-small" title="按指定飞行时长解算普适变量 Lambert 双脉冲交会弧">定长解算</button>
+                <button type="button" id="optLambertBtn" class="btn-small active" title="全局扫描并优化不触碰稠密大气层的最低总 Δv 追赶窗口">寻优最低 Δv</button>
+                <button type="button" id="clearLambertBtn" class="btn-small hidden" title="清除三维交会拦截弧">清除</button>
+              </div>
+              <div id="lambertResultBox" class="isl-readout hidden" role="status"></div>
+            </div>
+          </details>
 
           <button type="button" id="edgeVerifyBtn" class="btn-small btn-edge-secondary btn-icon-label">
             <svg class="ico"><use href="#i-bolt"></use></svg>
@@ -1321,10 +1363,15 @@
             <div id="profileCard" class="panel analysis-card card-unit" data-card-id="profile">
               <div class="viz-header">
                 <div>
-                  <h3>单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
+                  <h3 id="profileCardTitle">单周期高度 h(t) 与速度 v(t) 演化剖面</h3>
                   <span class="hint">悬停曲线可在 3D 轨道与 2D 地图同步投射全息位置光标</span>
                 </div>
                 <div class="inline-row">
+                  <div class="segmented" id="profileModeSwitch" role="tablist" aria-label="单圈演化剖面物理量切换">
+                    <button type="button" class="seg-btn active" data-prof-mode="kinematics">轨高/速度</button>
+                    <button type="button" class="seg-btn" data-prof-mode="rf">链路/多普勒</button>
+                    <button type="button" class="seg-btn" data-prof-mode="eps">发电/电池</button>
+                  </div>
                   <span id="profileSummaryPill" class="subsat-pill">本影 0.0 min/圈</span>
                   <button type="button" class="card-micro-btn" data-card-collapse="profile" title="折叠单圈演化剖面卡" aria-label="折叠单圈演化剖面卡">
                     <svg class="ico"><use href="#i-minus"></use></svg>
@@ -1486,8 +1533,8 @@
   </button>
 
   <footer class="footer">
-    <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 · J₂ = 1.08262668×10⁻³</span>
-    <span>EARTH ORBIT LAB v9.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
+    <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · J₂ = 1.0826×10⁻³ · J₃ = -2.5327×10⁻⁶</span>
+    <span>EARTH ORBIT LAB v10.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
   </footer>
 
   <!-- Ctrl+K Mission Command Palette Modal -->

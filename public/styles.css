@@ -3342,3 +3342,49 @@ body.pure-horizon-temp .canvas-legend-3d {
     padding: 3px 6px;
   }
 }
+
+/* v10.0 B-Plane Collision Probability Badges & Profile Oscilloscope Switcher */
+.pc-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.65rem;
+  font-weight: 600;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+
+.pc-red {
+  background: rgba(244, 63, 94, 0.2);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fda4af;
+}
+
+.pc-amber {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+
+.pc-green {
+  background: rgba(16, 185, 129, 0.15);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+}
+
+[data-theme="paper"] .pc-red {
+  color: #be123c;
+}
+[data-theme="paper"] .pc-amber {
+  color: #b45309;
+}
+[data-theme="paper"] .pc-green {
+  color: #047857;
+}
+
+#profileModeSwitch .seg-btn {
+  padding: 2px 7px;
+  font-size: 0.68rem;
+}
+

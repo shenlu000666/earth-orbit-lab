@@ -24,10 +24,14 @@ import {
   generateWalkerConstellation,
   checkEarthLineOfSight,
   solveSunSyncInclination,
+  solveFrozenOrbit,
   evaluateManeuverTrajectoryAt,
   solveRaanFromLocalTime,
   solveRepeatGroundTrackOrbit,
-  computeRelativeTrajectoryLVLH
+  computeRelativeTrajectoryLVLH,
+  evaluateRfLinkBudget,
+  estimatePassDataVolumeGB,
+  enrichProfileWithRfAndEps
 } from "./orbit-engine.js";
 import { LIVE_TLE_SATELLITES, BILINGUAL_SAT_KEYWORDS } from "./tle-catalog.js";
 import {
@@ -193,6 +197,8 @@ const state = {
   selectedPassIndex: 0,
   scrubbingTimeline: false,
   orbitProfile: { samples: [], exactEclipseMin: 0 },
+  profileMode: "kinematics",
+  lambertPlan: null,
   hoverProfileSample: null,
   camera: {
     yaw: -0.68,
@@ -277,6 +283,7 @@ const els = {
   classicalElementsSection: document.getElementById("classicalElementsSection"),
   toggleCompactSlidersBtn: document.getElementById("toggleCompactSlidersBtn"),
   autoSsoIncBtn: document.getElementById("autoSsoIncBtn"),
+  autoFrozenOrbitBtn: document.getElementById("autoFrozenOrbitBtn"),
   rgtRevsInput: document.getElementById("rgtRevsInput"),
   rgtDaysInput: document.getElementById("rgtDaysInput"),
   solveRgtBtn: document.getElementById("solveRgtBtn"),
@@ -324,6 +331,7 @@ const els = {
   walkerSelect: document.getElementById("walkerSelect"),
   walkerCoverageBox: document.getElementById("walkerCoverageBox"),
   walkerCovSummary: document.getElementById("walkerCovSummary"),
+  walkerDopBadge: document.getElementById("walkerDopBadge"),
   walkerLatCanvas: document.getElementById("walkerLatCanvas"),
   mobileSheetTabs: document.getElementById("mobileSheetTabs"),
   stationLiveReadout: document.getElementById("stationLiveReadout"),
@@ -352,11 +360,18 @@ const els = {
   thrustMN: document.getElementById("thrustMN"),
   propellantTankLabel: document.getElementById("propellantTankLabel"),
   propellantTankFill: document.getElementById("propellantTankFill"),
+  maneuverAdvOptBox: document.getElementById("maneuverAdvOptBox"),
   showTransferToggle: document.getElementById("showTransferToggle"),
   toggleManeuverDemoBtn: document.getElementById("toggleManeuverDemoBtn"),
   maneuverDemoIcon: document.getElementById("maneuverDemoIcon"),
   maneuverDemoBtnLabel: document.getElementById("maneuverDemoBtnLabel"),
   maneuverDemoBanner: document.getElementById("maneuverDemoBanner"),
+  lambertTargetSelect: document.getElementById("lambertTargetSelect"),
+  lambertTofMinInput: document.getElementById("lambertTofMinInput"),
+  solveLambertBtn: document.getElementById("solveLambertBtn"),
+  optLambertBtn: document.getElementById("optLambertBtn"),
+  clearLambertBtn: document.getElementById("clearLambertBtn"),
+  lambertResultBox: document.getElementById("lambertResultBox"),
   edgeVerifyBtn: document.getElementById("edgeVerifyBtn"),
   edgeVerifyOutput: document.getElementById("edgeVerifyOutput"),
   dragSummaryList: document.getElementById("dragSummaryList"),
@@ -409,6 +424,8 @@ const els = {
   groundTrackCanvas: document.getElementById("groundTrackCanvas"),
   groundTrackTooltip: document.getElementById("groundTrackTooltip"),
   orbitProfileCanvas: document.getElementById("orbitProfileCanvas"),
+  profileCardTitle: document.getElementById("profileCardTitle"),
+  profileModeSwitch: document.getElementById("profileModeSwitch"),
   profileTooltip: document.getElementById("profileTooltip"),
   profileSummaryPill: document.getElementById("profileSummaryPill"),
   passStationSubtitle: document.getElementById("passStationSubtitle"),
@@ -542,11 +559,13 @@ function refreshWalkerCoverageAsync() {
       if (seq !== walkerJobSeq || !cov) return;
       state.walkerLatCoverage = cov;
       if (els.walkerCovSummary) {
+        const pdopTag = Number.isFinite(cov.globalMeanPdop) ? ` · 全球均 PDOP ${fmt(cov.globalMeanPdop, 2)}` : "";
         setTextIfChanged(
           els.walkerCovSummary,
-          `全球 1重 ${fmt(cov.global1FoldPct, 1)}% · 4重导航 ${fmt(cov.global4FoldPct, 1)}%`
+          `1重 ${fmt(cov.global1FoldPct, 1)}% · 4重导航 ${fmt(cov.global4FoldPct, 1)}%${pdopTag}`
         );
       }
+      if (state.orbitResult) updateWalkerDopUI();
       drawWalkerLatitudeChart(els.walkerLatCanvas, prepareHiDPICanvas, {
         theme: state.theme,
         coverage: cov
@@ -1246,6 +1265,7 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
       state.sourceMode === "tle" && state.activeTleRaw
         ? sampleTLEOrbitProfile(state.activeTleRaw, simMs, 120)
         : sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120, state.gmstRad);
+    enrichCurrentOrbitProfile();
   }
   if (recomputePasses) {
     recomputePassesAndRender();
@@ -1454,7 +1474,129 @@ function initPresetsAndCatalogs() {
   ).join("");
 
   renderMultiSatChips();
+  refreshLambertTargetOptions();
   refreshStationSelectOptions();
+}
+
+function refreshLambertTargetOptions() {
+  if (!els.lambertTargetSelect) return;
+  const prevVal = els.lambertTargetSelect.value;
+  const pool = [...LIVE_TLE_SATELLITES, ...state.customSecondarySats].filter(
+    s => !(state.sourceMode === "tle" && Number(s.catnr) === Number(state.activeCatnr))
+  );
+  els.lambertTargetSelect.innerHTML = pool
+    .map(s => `<option value="${s.id}">#${s.catnr} ${s.name}</option>`)
+    .join("");
+  if (prevVal && pool.some(s => s.id === prevVal)) {
+    els.lambertTargetSelect.value = prevVal;
+  } else if (pool.length > 0) {
+    // Prefer Tianhe (css) if primary is ISS, else ISS
+    const preferred = pool.find(s => s.id === "css") || pool[0];
+    els.lambertTargetSelect.value = preferred.id;
+  }
+}
+
+function enrichCurrentOrbitProfile() {
+  if (!state.orbitProfile?.samples?.length || !state.orbitResult) return;
+  const station = state.stationEnabled ? getActiveStation() : null;
+  enrichProfileWithRfAndEps(state.orbitProfile.samples, state.orbitResult, {
+    computeLookAt: station
+      ? sample =>
+          computeTopocentricLookAngles(
+            sample.rEciKm,
+            state.gmstRad + EARTH.OMEGA_E * sample.tSec,
+            station,
+            state.minElevationDeg,
+            sample.vEciKmS || null,
+            state.rfFreqMhz
+          )
+      : null,
+    freqMhz: state.rfFreqMhz,
+    minElevationDeg: state.minElevationDeg
+  });
+}
+
+function updateWalkerDopUI() {
+  if (!els.walkerDopBadge) return;
+  const dop = state.constellationData?.stationDop;
+  if (!state.stationEnabled || !dop) {
+    els.walkerDopBadge.textContent = "开启地面测控站即可解算实时导航几何精度因子 (GDOP / PDOP)";
+    return;
+  }
+  if (!dop.feasible) {
+    els.walkerDopBadge.innerHTML = `<span>当前测站导航几何</span><span>可见 ${dop.visibleCount} 星 (${dop.qualityLabel})</span>`;
+    return;
+  }
+  els.walkerDopBadge.innerHTML =
+    `<span>当前测站 (${dop.visibleCount}星锁定 · <strong>${dop.qualityLabel}</strong>)</span>` +
+    `<span>GDOP <strong>${fmt(dop.gdop, 2)}</strong> · PDOP <strong>${fmt(dop.pdop, 2)}</strong> · HDOP ${fmt(dop.hdop, 2)}</span>`;
+}
+
+function formatPcBadge(cpa) {
+  if (!cpa || !Number.isFinite(cpa.pc)) return "";
+  const pc = cpa.pc;
+  const pcText = pc >= 1e-9 ? pc.toExponential(1) : "<1e-9";
+  const cls = cpa.riskLevel === "red" ? "pc-badge pc-red" : cpa.riskLevel === "amber" ? "pc-badge pc-amber" : "pc-badge pc-green";
+  return `<span class="${cls}" title="二维遭遇 B-Plane 高斯碰撞概率 (${cpa.riskLabel})">Pc ${pcText}</span>`;
+}
+
+async function runLambertRendezvousSolve(autoOptimize = false) {
+  if (!state.orbitResult || !els.lambertTargetSelect || !els.lambertResultBox) return;
+  const targetId = els.lambertTargetSelect.value;
+  const secPool = getSecondaryCatalogPool();
+  const targetSat = secPool.get(targetId) || LIVE_TLE_SATELLITES[0];
+  if (!targetSat) return;
+
+  // Ensure target satellite is visible on screen as a secondary satellite
+  if (!state.secondarySatIds.includes(targetSat.id)) {
+    if (state.secondarySatIds.length >= 6) state.secondarySatIds.shift();
+    state.secondarySatIds.push(targetSat.id);
+    renderMultiSatChips();
+    updateEnvironmentAtSimTime(state.orbitResult);
+  }
+
+  els.lambertResultBox.classList.remove("hidden");
+  els.lambertResultBox.textContent = "正在解算普适变量 Lambert 三维追赶交会弧…";
+
+  const targetTleRaw = `${targetSat.name}\n${targetSat.line1}\n${targetSat.line2}`;
+  const tofMin = Math.max(5, Math.min(1440, Number(els.lambertTofMinInput?.value) || 48));
+  try {
+    const plan = await runWorkerJob("lambertRendezvous", {
+      r1Km: state.orbitResult.instantaneous.rEciKm,
+      v1KmS: state.orbitResult.instantaneous.vEciKmS,
+      targetTleRaw,
+      startUtcMs: getSimUtcMs(),
+      tofSec: tofMin * 60,
+      autoOptimize,
+      periodHintSec: state.orbitResult.kinematics.periodSec,
+      ispSec: state.ispSec
+    });
+    if (!plan || !plan.feasible) {
+      state.lambertPlan = null;
+      els.lambertResultBox.textContent = plan?.reason || "当前构型无可行单圈交会弧";
+      els.clearLambertBtn?.classList.add("hidden");
+      markDirty({ view3d: true });
+      renderActive3DView();
+      return;
+    }
+
+    state.lambertPlan = { ...plan, targetName: targetSat.shortName || targetSat.name };
+    if (autoOptimize && els.lambertTofMinInput) {
+      els.lambertTofMinInput.value = String(Math.round(plan.tofMin));
+    }
+    els.clearLambertBtn?.classList.remove("hidden");
+    const safeTag = plan.safePerigee
+      ? `<span class="isl-clear">近地点安全 (${Math.round(plan.minAltKm)} km)</span>`
+      : `<span class="cpa-alert">触碰大气预警 (${Math.round(plan.minAltKm)} km)</span>`;
+    els.lambertResultBox.innerHTML =
+      `<div class="isl-row"><span>追踪目标: <strong>${targetSat.shortName || targetSat.name.slice(0, 12)}</strong></span>${safeTag}</div>` +
+      `<div class="isl-row"><span>Δv₁ ${fmt(plan.dv1KmS, 2)} + Δv₂ ${fmt(plan.dv2KmS, 2)} = <strong>${fmt(plan.dvTotalKmS, 3)} km/s</strong></span><span>耗时 ${fmt(plan.tofMin, 1)} min</span></div>` +
+      `<div class="isl-row"><span>转移真近点角 Δν = ${fmt(plan.transferAngleDeg, 1)}°</span><span>工质占比 ${fmt(plan.propellantFraction * 100, 1)}%</span></div>`;
+    markDirty({ view3d: true });
+    renderActive3DView();
+  } catch (err) {
+    els.lambertResultBox.textContent = `解算异常：${err.message}`;
+  }
 }
 
 const SEC_SAT_PALETTE = ["#fb7185", "#38bdf8", "#34d399", "#facc15", "#c084fc", "#fb923c"];
@@ -1570,6 +1712,9 @@ function highlightActivePreset(presetId) {
 function applyPreset(preset) {
   if (state.maneuverDemoActive) setManeuverDemoMode(false);
   state.highlightedCpa = null;
+  state.lambertPlan = null;
+  els.lambertResultBox?.classList.add("hidden");
+  els.clearLambertBtn?.classList.add("hidden");
   highlightActivePreset(preset.id);
   setSourceTabUI("preset");
   renderTleQuickChips();
@@ -1639,8 +1784,12 @@ function applyTleFromTextarea(sourceLabel = "手动输入 TLE") {
     if (prop.noradId) state.activeCatnr = Number(prop.noradId) || state.activeCatnr;
     if (state.maneuverDemoActive) setManeuverDemoMode(false);
     state.highlightedCpa = null;
+    state.lambertPlan = null;
+    els.lambertResultBox?.classList.add("hidden");
+    els.clearLambertBtn?.classList.add("hidden");
     highlightActivePreset("");
     renderTleQuickChips();
+    refreshLambertTargetOptions();
     setModeUI("altitudes");
 
     // Use stable Brouwer mean elements for orbit shape so J2 short-period terms don't jitter inputs
@@ -2377,7 +2526,11 @@ function setupControls() {
     state.rfFreqMhz = Number(e.target.value) || 2250;
     if (state.orbitResult) {
       updateEnvironmentAtSimTime(state.orbitResult);
+      enrichCurrentOrbitProfile();
+      renderPassTable(getActiveStation());
       updateTelemetryUI(state.orbitResult);
+      markDirty({ profile: true });
+      drawOrbitProfileChart();
     }
   });
 
@@ -2747,7 +2900,8 @@ function setupControls() {
       state.secondarySatIds.push(secId);
     }
     renderMultiSatChips();
-    state.highlightedCpa = { cpaUtcMs: hit.cpaUtcMs, secondaryId: secId };
+    refreshLambertTargetOptions();
+    state.highlightedCpa = { cpaUtcMs: hit.cpaUtcMs, secondaryId: secId, sigmaRicKm: hit.sigmaRicKm };
     seekSimulationToElapsedSec((hit.cpaUtcMs - state.epochUtcMs) / 1000, { refreshTrack: true });
   });
 
@@ -2755,7 +2909,16 @@ function setupControls() {
     const jumpBtn = e.target.closest("[data-cpa-ms]");
     if (!jumpBtn) return;
     const cpaMs = Number(jumpBtn.dataset.cpaMs);
+    const secId = jumpBtn.dataset.cpaSec || "";
+    const secHit = state.secondarySatellites.find(s => s.id === secId);
     if (Number.isFinite(cpaMs)) {
+      if (secId) {
+        state.highlightedCpa = {
+          cpaUtcMs: cpaMs,
+          secondaryId: secId,
+          sigmaRicKm: secHit?.cpa?.sigmaRicKm
+        };
+      }
       seekSimulationToElapsedSec((cpaMs - state.epochUtcMs) / 1000, { refreshTrack: true });
     }
   });
@@ -2801,7 +2964,77 @@ function setupControls() {
     });
   });
 
-  // V9.0: SSO Local Time (LTAN / LTDN) One-Click Solver (`10:30 AM` / `13:30 PM` / `06:00 Dawn-Dusk`)
+  // V10.0: Analytical J2 + J3 Frozen Orbit One-Click Solver & Argument of Perigee Snap Chips
+  els.autoFrozenOrbitBtn?.addEventListener("click", () => {
+    detachManualModeFromTle();
+    const curEl = state.orbitResult?.elements;
+    const aTry = curEl ? curEl.semiMajorAxisKm : state.semiMajorAxisKm;
+    const sol = solveFrozenOrbit({ semiMajorAxisKm: aTry, inclinationDeg: state.inclinationDeg });
+    if (!sol.feasible) {
+      if (els.presetDesc) els.presetDesc.textContent = sol.reason || "当前倾角无冻轨平衡点";
+      return;
+    }
+    if (state.mode === "altitudes") {
+      state.perigeeAltKm = Number(sol.perigeeAltKm.toFixed(2));
+      state.apogeeAltKm = Number(sol.apogeeAltKm.toFixed(2));
+    } else {
+      state.semiMajorAxisKm = Number(aTry.toFixed(2));
+      state.eccentricity = Number(sol.eccentricity.toFixed(5));
+    }
+    state.argPerigeeDeg = sol.argPerigeeDeg;
+    if (els.presetDesc) {
+      els.presetDesc.textContent =
+        `已锁定 ${sol.note}：e_frozen = ${sol.eccentricity.toFixed(5)}，` +
+        `h_p = ${fmt(sol.perigeeAltKm, 1)} km × h_a = ${fmt(sol.apogeeAltKm, 1)} km，近地点长期漂移消除为 0.000°/d。`;
+    }
+    recomputeAll({ commitValues: true, recomputePasses: true });
+    syncInputsFromState();
+    syncUrlWithState();
+  });
+
+  document.querySelectorAll("[data-argp-snap]").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const snapArgp = Number(chip.dataset.argpSnap);
+      if (!Number.isFinite(snapArgp)) return;
+      detachManualModeFromTle();
+      state.argPerigeeDeg = snapArgp;
+      recomputeAll({ commitValues: true, recomputePasses: true });
+      syncInputsFromState();
+      syncUrlWithState();
+    });
+  });
+
+  // V10.0: Lambert Spacecraft-to-Spacecraft 3D Rendezvous Planner Controls
+  els.solveLambertBtn?.addEventListener("click", () => runLambertRendezvousSolve(false));
+  els.optLambertBtn?.addEventListener("click", () => runLambertRendezvousSolve(true));
+  els.clearLambertBtn?.addEventListener("click", () => {
+    state.lambertPlan = null;
+    els.lambertResultBox?.classList.add("hidden");
+    els.clearLambertBtn?.classList.add("hidden");
+    markDirty({ view3d: true });
+    renderActive3DView();
+  });
+
+  // V10.0: Multi-Modal 1-Orbit Telemetry Oscilloscope Switcher (`kinematics` / `rf` / `eps`)
+  els.profileModeSwitch?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-prof-mode]");
+    if (!btn) return;
+    const mode = btn.dataset.profMode;
+    state.profileMode = mode === "rf" || mode === "eps" ? mode : "kinematics";
+    els.profileModeSwitch.querySelectorAll("[data-prof-mode]").forEach(b => {
+      b.classList.toggle("active", b.dataset.profMode === state.profileMode);
+    });
+    if (els.profileCardTitle) {
+      els.profileCardTitle.textContent =
+        state.profileMode === "rf"
+          ? "单周期通信链路余量 Eb/N₀(t) 与多普勒频移 Δf(t) 演化"
+          : state.profileMode === "eps"
+          ? "单周期星上太阳翼发电功率 P(t) 与锂电池 SoC(t) 平衡"
+          : "单周期高度 h(t) 与速度 v(t) 演化剖面";
+    }
+    markDirty({ profile: true });
+    drawOrbitProfileChart();
+  });
   document.querySelectorAll("[data-lt-node]").forEach(chip => {
     chip.addEventListener("click", () => {
       const nodeType = chip.dataset.ltNode === "ltan" ? "ltan" : "ltdn";
@@ -3375,9 +3608,21 @@ function setupControls() {
     state.hoverProfileSample = { ...item, frac };
     markDirty({ profile: true, view3d: true, map2d: true });
     els.profileTooltip.classList.remove("hidden");
-    els.profileTooltip.textContent =
-      `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
-      `v = ${fmt(item.speedKmS, 3)} km/s · ${item.inShadow ? "本影食" : "阳照"}`;
+    if (state.profileMode === "rf") {
+      els.profileTooltip.textContent =
+        `t = ${formatDuration(item.tSec)} · 链路余量 = ${item.linkMarginDb >= 0 ? "+" : ""}${fmt(
+          item.linkMarginDb || 0,
+          1
+        )} dB · Δf = ${fmt(item.dopplerKhz || 0, 1)} kHz`;
+    } else if (state.profileMode === "eps") {
+      els.profileTooltip.textContent =
+        `t = ${formatDuration(item.tSec)} · 电池 SoC = ${fmt(item.batterySocPct || 90, 1)}% · ` +
+        `发电 = ${Math.round(item.solarPowerW || 0)} W (${item.inShadow ? "地影放电" : "阳照充电"})`;
+    } else {
+      els.profileTooltip.textContent =
+        `t = ${formatDuration(item.tSec)} · h = ${fmt(item.altKm, 1)} km · ` +
+        `v = ${fmt(item.speedKmS, 3)} km/s · ${item.inShadow ? "本影食" : "阳照"}`;
+    }
     const leftPx = Math.min(Math.max(8, mx + 10), Math.max(8, rect.width - 285));
     els.profileTooltip.style.left = `${leftPx}px`;
     els.profileTooltip.style.top = "10px";
@@ -3438,6 +3683,23 @@ function setupCommandPalette() {
   let satTimer = null;
 
   const getBaseCommands = () => [
+    {
+      title: "一键求解 J₂+J₃ 严格冻轨 (锁定 e_frozen 与 ω=90° 消除近地点漂移)",
+      tag: "FROZEN",
+      keywords: "frozen j3 冻轨 近地点 90 偏心率",
+      run: () => els.autoFrozenOrbitBtn?.click()
+    },
+    {
+      title: "打开双星追赶交会求解器并寻优最低 Δv 三维拦截弧 (Lambert)",
+      tag: "LAMBERT",
+      keywords: "lambert rendezvous 交会 追赶 拦截 双脉冲",
+      run: () => {
+        setWorkbenchTab("maneuver");
+        const det = document.getElementById("lambertPlannerDetails");
+        if (det) det.open = true;
+        runLambertRendezvousSolve(true);
+      }
+    },
     {
       title: "锁定 06:00 晨昏分界线太阳同步轨道面 (SAR 雷达星全圈永昼零地影)",
       tag: "LTAN 06:00",
@@ -4012,14 +4274,21 @@ function renderPassTable(station) {
   }
 
   els.passTableBody.innerHTML = state.passes
-    .map(
-      (p, i) => `
+    .map((p, i) => {
+      const volGb = estimatePassDataVolumeGB(p, state.rfFreqMhz);
+      const volBadge =
+        volGb >= 1.0
+          ? ` · <small style="color:var(--cyan-strong)">${fmt(volGb, 1)} GB</small>`
+          : volGb >= 0.005
+          ? ` · <small style="color:var(--cyan-strong)">${Math.round(volGb * 1000)} MB</small>`
+          : "";
+      return `
       <tr class="pass-row-clickable ${i === state.selectedPassIndex ? "active-pass" : ""}" data-pass-idx="${i}" title="点击将仿真时钟跳转至此次过境峰值仰角时刻 (TCA)">
         <td>#${i + 1}</td>
         <td>${formatPassTimeShort(p.aosUtcMs)} (${Math.round(p.aosAzimuthDeg)}°)</td>
         <td class="pass-peak">${fmt(p.maxElevationDeg, 1)}° · ${Math.round(p.minRangeKm)} km</td>
         <td>${formatPassTimeShort(p.losUtcMs)} (${Math.round(p.losAzimuthDeg)}°)</td>
-        <td>${formatDuration(p.durationSec)}${
+        <td>${formatDuration(p.durationSec)}${volBadge}${
           p.opticalVisible
             ? '<span class="badge-optical">光学可见</span>'
             : p.daylitImaging
@@ -4027,8 +4296,8 @@ function renderPassTable(station) {
             : ""
         }</td>
       </tr>
-    `
-    )
+    `;
+    })
     .join("");
 }
 
@@ -4076,6 +4345,7 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
     state.groundTrack = sampleGroundTrack(res, 2.2, 150, state.gmstRad);
     state.orbitProfile = sampleOrbitProfile(res, state.sunInfo.rSunEciKm, 120, state.gmstRad);
   }
+  enrichCurrentOrbitProfile();
 
   if (recomputePasses) {
     recomputePassesAndRender();
@@ -4251,11 +4521,47 @@ function updateTelemetryUI(res) {
         Math.abs(lk.dopplerHz) >= 1e6
           ? `${dopSign}${fmt(lk.dopplerHz / 1e6, 3)} MHz`
           : `${dopSign}${fmt(lk.dopplerHz / 1e3, 2)} kHz`;
-      const rrSign = lk.rangeRateKmS >= 0 ? "+" : "";
+      const lb = evaluateRfLinkBudget({
+        freqMhz: state.rfFreqMhz,
+        rangeKm: lk.rangeKm,
+        elevationDeg: lk.elevationDeg,
+        visible: lk.visible
+      });
+      const marginStr = lk.visible
+        ? `余量 ${lb.marginDb >= 0 ? "+" : ""}${fmt(lb.marginDb, 1)} dB [${lb.linkClosed ? "闭锁" : "断链"}]`
+        : `仰角不足 (FSPL ${fmt(lk.fsplDb, 0)} dB)`;
       setTextIfChanged(
         els.rfDopplerReadout,
-        `Δf ${dopStr} | 径向 ρ̇ ${rrSign}${fmt(lk.rangeRateKmS, 2)} km/s | FSPL ${fmt(lk.fsplDb, 1)} dB`
+        `Δf ${dopStr} | C/N₀ ${fmt(lb.cn0DbHz, 1)} dBHz | ${marginStr}`
       );
+    }
+  }
+  if (state.walkerId !== "single") {
+    updateWalkerDopUI();
+  }
+
+  if (els.maneuverAdvOptBox) {
+    const adv = hohmann.advancedOpt;
+    if (!hohmann.isLowThrust && adv && (adv.splitSavingsMps >= 3 || adv.biElliptic?.beatsSingleHohmann)) {
+      els.maneuverAdvOptBox.classList.remove("hidden");
+      const rows = [];
+      if (adv.splitSavingsMps >= 3) {
+        rows.push(
+          `<div class="isl-row"><span>最优分拆变倾角 (${fmt(adv.splitDi1Deg, 1)}° + ${fmt(adv.splitDi2Deg, 1)}°)</span><span class="isl-clear">省 Δv ${Math.round(adv.splitSavingsMps)} m/s (${Math.round(adv.splitPropellantSavedKgPerTon)} kg/t)</span></div>`
+        );
+      }
+      if (adv.biElliptic?.beatsSingleHohmann) {
+        rows.push(
+          `<div class="isl-row"><span>三脉冲双椭圆 (借 ${Math.round(adv.biElliptic.altIntermediateKm)} km 翻面)</span><span class="isl-clear">比霍曼省 ${Math.round(adv.biElliptic.savingsVsHohmannMps)} m/s</span></div>`
+        );
+      }
+      const nextHtml = rows.join("");
+      if (els.maneuverAdvOptBox._lastHtml !== nextHtml) {
+        els.maneuverAdvOptBox.innerHTML = nextHtml;
+        els.maneuverAdvOptBox._lastHtml = nextHtml;
+      }
+    } else {
+      els.maneuverAdvOptBox.classList.add("hidden");
     }
   }
 
@@ -4292,11 +4598,15 @@ function updateTelemetryUI(res) {
       els.islReadoutBox.classList.remove("hidden");
       const html = state.secondarySatellites
         .map(sec => {
-          const cpaWarn = sec.cpa && sec.cpa.minRangeKm < 250;
+          const cpaWarn = sec.cpa && (sec.cpa.minRangeKm < 250 || sec.cpa.riskLevel === "red");
+          const camTag =
+            sec.cpa?.cam && sec.cpa.minRangeKm < 500
+              ? ` · 规避 Δv ${fmt(sec.cpa.cam.dvCmS, 1)}cm/s`
+              : "";
           const cpaSub = sec.cpa
             ? `<div class="isl-row isl-cpa-row ${cpaWarn ? "cpa-alert" : ""}">
-                <span>6h 最近接近 CPA: <strong>${Math.round(sec.cpa.minRangeKm)} km</strong> · Δv ${fmt(sec.cpa.relSpeedKmS, 2)} km/s</span>
-                <button type="button" class="cpa-jump-btn" data-cpa-ms="${Math.round(sec.cpa.cpaUtcMs)}" title="跳转至最近交会时刻观看三维近距飞掠">跳转交会</button>
+                <span>6h CPA <strong>${Math.round(sec.cpa.minRangeKm)} km</strong> ${formatPcBadge(sec.cpa)}${camTag}</span>
+                <button type="button" class="cpa-jump-btn" data-cpa-ms="${Math.round(sec.cpa.cpaUtcMs)}" data-cpa-sec="${sec.id}" title="跳转至最近交会时刻观看三维近距飞掠与 RIC 误差椭球">跳转交会</button>
               </div>`
             : "";
           return `
@@ -4344,9 +4654,11 @@ function updateTelemetryUI(res) {
   if (!analysisOpen) return;
 
   if (state.visibleCards.dynamics && !state.collapsedCards.dynamics) {
+    const j2j3 = pert.apsidalRotationJ2J3DegPerDay ?? pert.apsidalRotationDegPerDay;
+    const frozenBadge = Math.abs(j2j3) < 0.02 ? " [冻轨平衡]" : "";
     renderKV(els.dynamicsList, [
       ["近地点半径 r_p / 远地点 r_a", `${fmt(el.perigeeRadiusKm, 1)} / ${fmt(el.apogeeRadiusKm, 1)} km`],
-      ["半通径 p = a(1−e²)", `${fmt(el.semiLatusRectumKm, 2)} km`],
+      ["半通径 p / J₂+J₃ 近地点漂移", `${fmt(el.semiLatusRectumKm, 1)} km / ${fmt(j2j3, 3)} °/d${frozenBadge}`],
       ["平均角速度 n / 比机械能 ε", `${fmt(kin.meanMotionRadPerSec * 1000, 3)} mrad/s / ${fmt(kin.specificEnergyKm2S2, 2)} km²/s²`],
       ["比角动量 h / 近地点逃逸速度", `${fmt(kin.specificAngularMomentumKm2S, 0)} km²/s / ${fmt(kin.vEscapeAtPerigeeKmS, 2)} km/s`],
       ["当前周期真实本影食时长", `${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈 (${state.shadowInfo.label})`],
@@ -4379,12 +4691,19 @@ function updateTelemetryUI(res) {
         ["同目标化学双脉冲耗时对比", `${fmt(hohmann.transferTimeHours, 2)} h`]
       ]);
     } else {
+      const adv = hohmann.advancedOpt;
+      const optNote =
+        adv?.biElliptic?.beatsSingleHohmann
+          ? `双椭圆更优 (省 ${Math.round(adv.biElliptic.savingsVsHohmannMps)} m/s)`
+          : adv && adv.splitSavingsMps >= 2
+          ? `分拆变倾角可省 ${fmt(adv.splitSavingsMps, 1)} m/s`
+          : `单点最优 (共面 ${fmt(hohmann.dvCoplanarKmS, 3)} km/s)`;
       renderKV(els.perturbationHohmannList, [
         ["J₂ 升交点 / 近地点进动", `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 3)} / ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`],
         ["目标圆轨高度 / 倾角修正 Δi", `${fmt(hohmann.targetAltKm, 0)} km / Δi = ${fmt(hohmann.planeChangeDeg, 2)}°`],
         ["第一次脉冲 Δv₁ (切入转移)", `${fmt(hohmann.dv1KmS * 1000, 1)} m/s (${fmt(hohmann.dv1KmS, 3)} km/s)`],
         ["第二次联合脉冲 Δv₂ (圆化+调倾角)", `${fmt(hohmann.dv2KmS * 1000, 1)} m/s (${fmt(hohmann.dv2KmS, 3)} km/s)`],
-        ["总脉冲 Δv_total (共面对比)", `${fmt(hohmann.dvTotalKmS, 3)} km/s (共面 ${fmt(hohmann.dvCoplanarKmS, 3)})`],
+        ["总脉冲 Δv_total / 多脉冲寻优", `${fmt(hohmann.dvTotalKmS, 3)} km/s · ${optNote}`],
         [`推进剂质量占比 (Isp=${Math.round(hohmann.ispSec)}s)`, `${fmt(hohmann.propellantMassFraction * 100, 1)}% (${fmt(hohmann.propellantKgPerTon, 0)} kg/吨)`],
         ["半椭圆转移耗时 t_H", `${fmt(hohmann.transferTimeHours, 2)} h (${fmt(hohmann.transferTimeMin, 1)} min)`]
       ]);
@@ -4409,7 +4728,8 @@ function renderActive3DView() {
         if (secMatch?.rEciKm) {
           cpaMissSegment = {
             aEciKm: state.orbitResult.instantaneous.rEciKm,
-            bEciKm: secMatch.rEciKm
+            bEciKm: secMatch.rEciKm,
+            sigmaRicKm: state.highlightedCpa.sigmaRicKm || secMatch.cpa?.sigmaRicKm
           };
         }
       }
@@ -4437,7 +4757,8 @@ function renderActive3DView() {
       maneuverBurning: Boolean(state.maneuverDemoActive && state.maneuverStageInfo?.burning),
       maneuverElapsedSec: state.maneuverDemoActive ? state.maneuverElapsedSec : null,
       cpaMissSegment,
-      lvlhRicTrack: state.showLvlhRibbon ? state.lvlhRicTrack : null
+      lvlhRicTrack: state.showLvlhRibbon ? state.lvlhRicTrack : null,
+      lambertArcEciKm: state.lambertPlan?.arcEciKm || null
     });
   }
   drawFallbackCanvas3D();
@@ -4629,6 +4950,7 @@ function drawGroundTrackMap() {
 function drawOrbitProfileChart() {
   profileChartRenderer.render(els.orbitProfileCanvas, {
     theme: state.theme,
+    profileMode: state.profileMode,
     orbitProfile: state.orbitProfile,
     orbitResult: state.orbitResult,
     hoverProfileSample: state.hoverProfileSample
@@ -4922,12 +5244,15 @@ async function runEdgeConjunctionScreen() {
     </div>` +
     results
       .map((r, idx) => {
-        const alertCls = r.minRangeKm < 150 ? "cpa-alert" : "";
-        const shortName = r.name.split("·")[0].trim().slice(0, 14);
+        const alertCls = r.minRangeKm < 150 || r.riskLevel === "red" ? "cpa-alert" : "";
+        const shortName = r.name.split("·")[0].trim().slice(0, 12);
+        const camHint = r.cam
+          ? ` · 规避 Δv ${fmt(r.cam.dvCmS, 1)}cm/s (${Math.round(r.cam.propellantGrams)}g)`
+          : "";
         return `
         <div class="isl-row isl-cpa-row ${alertCls}">
-          <span>#${r.catnr} ${shortName} · <strong>${r.minRangeKm < 100 ? fmt(r.minRangeKm, 1) : Math.round(r.minRangeKm)} km</strong> (${fmt(r.relSpeedKmS, 2)} km/s)</span>
-          <button type="button" class="cpa-jump-btn" data-edge-cpa-idx="${idx}" title="加入副星并跳转至 ${formatPassTimeShort(r.cpaUtcMs)} 观看三维最近交会矢量">同屏交会</button>
+          <span>#${r.catnr} ${shortName} · <strong>${r.minRangeKm < 100 ? fmt(r.minRangeKm, 1) : Math.round(r.minRangeKm)} km</strong> ${formatPcBadge(r)}${camHint}</span>
+          <button type="button" class="cpa-jump-btn" data-edge-cpa-idx="${idx}" title="加入副星并跳转至 ${formatPassTimeShort(r.cpaUtcMs)} 观看三维最近交会矢量与 RIC 误差椭球">同屏交会</button>
         </div>`;
       })
       .join("");

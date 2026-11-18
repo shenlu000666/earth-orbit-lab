@@ -6,7 +6,8 @@ import {
   calculateOrbit,
   solveKepler,
   trueFromEccentric,
-  keplerianToECI
+  keplerianToECI,
+  planLambertRendezvous
 } from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES, BILINGUAL_SAT_KEYWORDS } from "../public/tle-catalog.js";
 import { propagateTLEToState, findClosestApproach, scanTLEConjunction24h } from "../public/tle-propagator.js";
@@ -59,22 +60,23 @@ const PRESETS_BODY_BYTES = TEXT_ENCODER.encode(
   })
 );
 
-const OPENAPI_ETAG = 'W/"openapi-v7.1"';
+const OPENAPI_ETAG = 'W/"openapi-v10.0"';
 const OPENAPI_BODY_BYTES = TEXT_ENCODER.encode(
   JSON.stringify({
     openapi: "3.1.0",
     info: {
-      title: "Earth Orbit Lab v7.1 Edge Astrodynamics, SDA Conjunction & KV API",
-      version: "7.1.0",
+      title: "Earth Orbit Lab v10.0 Edge Astrodynamics, Rendezvous, SDA Pc & KV API",
+      version: "10.0.0",
       description:
-        "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, zero-GC 24h-48h SGP4 CPA conjunction screening, two-tier Isolate+KV satellite search with single-flight SWR & ETag/304, three-tier Edge-cached SHA-256 mission snapshots, and dynamic SVG OG cards."
+        "WGS-84 Keplerian/J2/J3 orbital mechanics, Universal-Variable Lambert rendezvous, split-plane & bi-elliptic maneuvers, 2D B-Plane covariance Pc & CAM avoidance, SGP4 conjunction screening, two-tier KV satellite search, and SHA-256 mission snapshots."
     },
     paths: {
       "/api/health": { get: { summary: "Edge node health, ORBIT_KV & hot index status" } },
       "/api/presets": { get: { summary: "Pre-serialized classical orbit presets and tracking stations (ETag/304)" } },
       "/api/tle": { get: { summary: "Fetch single (?catnr=) or batch (?catnrs=a,b,c) NORAD 2-line element sets (ETag/304)" } },
       "/api/satellites": { get: { summary: "O(1)-indexed bilingual fuzzy search across KV-cached CelesTrak satellites (ETag/304)" } },
-      "/api/conjunction": { post: { summary: "Zero-GC kinematic adaptive 24h-48h Closest Point of Approach (CPA) screening" } },
+      "/api/conjunction": { post: { summary: "Zero-GC 24h-48h SGP4 CPA screening with 2D B-Plane Pc & CAM avoidance impulse" } },
+      "/api/lambert": { post: { summary: "Universal-Variable Lambert spacecraft-to-spacecraft rendezvous trajectory solver" } },
       "/api/share": {
         get: { summary: "Load an immutable 3-tier cached mission snapshot by content-addressed short ID" },
         post: { summary: "Sanitize & idempotently persist mission state via Isolate LRU + Edge Cache + KV" }
@@ -1509,7 +1511,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       Response.json(
         {
           ok: true,
-          version: "9.0.0",
+          version: "10.0.0",
           service: "earth-orbit-lab",
           platform,
           kvBound: Boolean(env?.ORBIT_KV),
@@ -1554,6 +1556,43 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
 
   if (url.pathname === "/api/conjunction") {
     return handleConjunctionEndpoint(request, env, ctx);
+  }
+
+  if (url.pathname === "/api/lambert" && request.method === "POST") {
+    try {
+      const body = await readBoundedJson(request);
+      const startUtcMs = Number.isFinite(Number(body?.startUtcMs)) ? Number(body.startUtcMs) : Date.now();
+      let targetTle = typeof body?.targetTle === "string" ? body.targetTle.trim() : "";
+      if (!targetTle && body?.catnrB) {
+        const indexed = await getOrLoadIndexedCatalog(env, ctx);
+        const satB = await resolveSingleCatnrTle(Number(body.catnrB), indexed, request, ctx);
+        if (satB) targetTle = `${satB.name}\n${satB.line1}\n${satB.line2}`;
+      }
+      if (!Array.isArray(body?.r1Km) || !Array.isArray(body?.v1KmS) || !targetTle) {
+        return Response.json(
+          { ok: false, error: "r1Km, v1KmS and targetTle (or catnrB) required" },
+          { status: 400, headers: JSON_HEADERS }
+        );
+      }
+      const plan = planLambertRendezvous({
+        r1Km: body.r1Km.map(Number),
+        v1KmS: body.v1KmS.map(Number),
+        evalTargetStateAt: dtSec => {
+          const st = propagateTLEToState(targetTle, new Date(startUtcMs + dtSec * 1000));
+          return { rEciKm: st.rEciKm, vEciKmS: st.vEciKmS };
+        },
+        tofSec: Number(body?.tofSec) || 2700,
+        autoOptimize: Boolean(body?.autoOptimize),
+        periodHintSec: Number(body?.periodHintSec) || 5600,
+        ispSec: Number(body?.ispSec) || 315
+      });
+      return Response.json({ ok: true, colo: request.cf?.colo || "EDGE", plan }, { headers: JSON_HEADERS });
+    } catch (err) {
+      return Response.json(
+        { ok: false, error: err?.message || "Invalid Lambert payload" },
+        { status: err?.status || 400, headers: JSON_HEADERS }
+      );
+    }
   }
 
   if (url.pathname === "/api/share") {

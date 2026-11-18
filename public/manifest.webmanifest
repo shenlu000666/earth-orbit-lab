@@ -1,7 +1,7 @@
 {
-  "name": "地球卫星轨道计算与测控座舱 · Earth Orbit Lab v9.0",
+  "name": "地球卫星轨道计算与测控座舱 · Earth Orbit Lab v10.0",
   "short_name": "Orbit Lab",
-  "description": "液态玻璃与极简双视觉引擎、10卡自由编排、SSO/LTAN/回归轨道反解、全链路 SGP4 与 48h 碰撞预警科研平台。",
+  "description": "Lambert双星三维交会、B-Plane碰撞概率Pc与规避脉冲、端到端RF链路预算、冻轨与GNSS DOP全链路科研平台。",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#02040a",

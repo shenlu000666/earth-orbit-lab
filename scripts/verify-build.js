@@ -80,6 +80,7 @@ const requiredFiles = [
   "public/modules/cards-config.js",
   "public/modules/url-snapshot.js",
   "public/modules/worker-client.js",
+  "public/modules/astrodynamics-v10.js",
   "public/app.js",
   "public/orbit-worker.js",
   "public/dist/app.js",

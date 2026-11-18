@@ -32,7 +32,17 @@ import {
   solveRaanFromLocalTime,
   solveRepeatGroundTrackOrbit,
   evaluateWalkerLatitudeCoverage,
-  computeRelativeTrajectoryLVLH
+  computeRelativeTrajectoryLVLH,
+  solveFrozenOrbit,
+  computeJ2J3ApsidalDriftDegPerDay,
+  optimizeAdvancedManeuver,
+  propagateUniversalKepler,
+  solveLambertUniversal,
+  evaluateConjunctionRiskPc,
+  evaluateRfLinkBudget,
+  estimatePassDataVolumeGB,
+  enrichProfileWithRfAndEps,
+  computeConstellationDOP
 } from "../public/orbit-engine.js";
 import { executeAstrodynamicsJob } from "../public/orbit-worker.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
@@ -353,7 +363,7 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "9.0.0");
+  assert.equal(healthJson.version, "10.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -626,7 +636,7 @@ test("V5: Zero-emoji aerospace labels/icons, cross-view 3D/2D holographic ghost 
     },
     station: GROUND_STATIONS[0]
   });
-  assert.ok(v5Svg.includes("Earth Orbit Lab v9.0"));
+  assert.ok(v5Svg.includes("Earth Orbit Lab v10.0"));
 });
 
 test("V6: Two-tier hot catalog index + ETag/304, streaming 413 guard, SHA-256 idempotent immutable share, batch TLE & 24h CPA conjunction API", async () => {
@@ -1288,11 +1298,151 @@ test("V9.0: LTAN/LTDN terminator solver, J2 repeat ground-track solver, space-we
 
   // 7) PWA manifest, Worker bundle & Mobile Bottom-Sheet DOM parity
   const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8"));
-  assert.ok(manifest.name.includes("v9.0"));
+  assert.ok(manifest.name.includes("v10.0"));
   const swSrc = readFileSync("public/sw.js", "utf8");
-  assert.ok(swSrc.includes("earth-orbit-lab-v9.0.2") && swSrc.includes("/dist/orbit-worker.js"));
+  assert.ok(swSrc.includes("earth-orbit-lab-v10.0.0") && swSrc.includes("/dist/orbit-worker.js"));
   const html = readFileSync("public/index.html", "utf8");
   assert.ok(html.includes('id="mobileSheetTabs"'));
   assert.ok(html.includes('id="rgtSolverDetails"'));
   assert.ok(html.includes('id="toggleLvlhBtn"'));
+});
+
+test("V10.0: J2+J3 frozen orbit, split-plane & bi-elliptic maneuvers, Universal Lambert rendezvous, B-Plane Pc/CAM, RF link budget & GNSS DOP", async () => {
+  // 1) Cook (1966) / Vallado J2+J3 Frozen Orbit equilibrium (Envisat-class 800 km SSO: e_frozen ~ 0.001028, omega = 90°)
+  const frozen = solveFrozenOrbit({ semiMajorAxisKm: 7178.137, inclinationDeg: 98.55 });
+  assert.equal(frozen.feasible, true);
+  assert.equal(frozen.argPerigeeDeg, 90.0);
+  assert.ok(frozen.eccentricity > 0.00095 && frozen.eccentricity < 0.00112);
+
+  const driftAtFrozen = computeJ2J3ApsidalDriftDegPerDay({
+    semiMajorAxisKm: 7178.137,
+    eccentricity: frozen.eccentricity,
+    inclinationDeg: 98.55,
+    argPerigeeDeg: 90.0
+  });
+  const driftOpposite = computeJ2J3ApsidalDriftDegPerDay({
+    semiMajorAxisKm: 7178.137,
+    eccentricity: frozen.eccentricity,
+    inclinationDeg: 98.55,
+    argPerigeeDeg: 270.0
+  });
+  assert.ok(Math.abs(driftAtFrozen) < 1e-4, `Expected zero J2+J3 drift at frozen point, got ${driftAtFrozen}`);
+  assert.ok(Math.abs(driftOpposite) > 4.0, `Expected non-zero drift at anti-frozen point, got ${driftOpposite}`);
+
+  // 2) Optimal Dual-Node Split-Plane Change Hohmann & 3-Burn Bi-Elliptic Transfer
+  const leoToGeoOpt = optimizeAdvancedManeuver({
+    rInitialKm: EARTH.R_EQ + 400,
+    rTargetKm: EARTH.R_EQ + 35786,
+    inclinationDeg: 28.5,
+    targetInclinationDeg: 0.0,
+    ispSec: 315
+  });
+  // Textbook LEO(28.5°) -> GEO(0°) optimal split puts ~2.2° at perigee and ~26.3° at apogee, saving ~24.2 m/s!
+  assert.ok(leoToGeoOpt.splitDi1Deg > 1.5 && leoToGeoOpt.splitDi1Deg < 3.2);
+  assert.ok(leoToGeoOpt.splitSavingsMps > 20 && leoToGeoOpt.splitSavingsMps < 35);
+
+  const largeFlipOpt = optimizeAdvancedManeuver({
+    rInitialKm: EARTH.R_EQ + 400,
+    rTargetKm: EARTH.R_EQ + 400,
+    inclinationDeg: 0,
+    targetInclinationDeg: 75,
+    ispSec: 315
+  });
+  assert.equal(largeFlipOpt.biElliptic.beatsSingleHohmann, true);
+  assert.ok(largeFlipOpt.biElliptic.savingsVsHohmannMps > 800);
+
+  // 3) Universal-Variable Stumpff Lambert Solver (< 1 cm endpoint accuracy!) & Edge POST /api/lambert
+  const r1 = [7000, 0, 0];
+  const r2 = [-2500, 6800, 1800];
+  const tofSec = 2400;
+  const lam = solveLambertUniversal(r1, r2, tofSec, { longWay: false, arcSteps: 48 });
+  assert.equal(lam.feasible, true);
+  assert.equal(lam.safePerigee, true);
+  const checkEnd = propagateUniversalKepler(r1, lam.v1TransKmS, tofSec);
+  const endErrKm = Math.hypot(
+    checkEnd.rEciKm[0] - r2[0],
+    checkEnd.rEciKm[1] - r2[1],
+    checkEnd.rEciKm[2] - r2[2]
+  );
+  assert.ok(endErrKm < 1e-5, `Lambert endpoint error too high: ${endErrKm} km`);
+
+  const edgeLamRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/lambert", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        r1Km: [6786, 0, 0],
+        v1KmS: [0, 4.75, 6.0],
+        catnrB: 48274, // CSS Tianhe
+        startUtcMs: Date.UTC(2026, 10, 18, 12, 0, 0),
+        autoOptimize: true,
+        periodHintSec: 5560,
+        ispSec: 315
+      })
+    })
+  );
+  assert.equal(edgeLamRes.status, 200);
+  const edgeLamJson = await edgeLamRes.json();
+  assert.equal(edgeLamJson.ok, true);
+  assert.equal(edgeLamJson.plan.feasible, true);
+  assert.equal(edgeLamJson.plan.safePerigee, true);
+  assert.ok(edgeLamJson.plan.arcEciKm.length > 50);
+
+  // 4) 2D Encounter B-Plane Covariance Collision Probability (Pc) & 1-Click CAM Impulse
+  const closeRisk = evaluateConjunctionRiskPc({
+    r1Km: [6800, 0, 0],
+    v1KmS: [0, 7.6, 0],
+    r2Km: [6800.008, 0, 0], // 8 meters miss distance!
+    v2KmS: [0, -5.2, 5.5],
+    cpaOffsetSec: 7200,
+    hardBodyRadiusKm: 0.03
+  });
+  assert.equal(closeRisk.riskLevel, "red");
+  assert.ok(closeRisk.pc > 1e-4);
+  assert.ok(closeRisk.cam.dvCmS >= 0.5 && closeRisk.cam.postMissKm >= 5.0);
+
+  const safeRisk = evaluateConjunctionRiskPc({
+    r1Km: [6800, 0, 0],
+    v1KmS: [0, 7.6, 0],
+    r2Km: [6850, 40, 0],
+    v2KmS: [0, -5.2, 5.5],
+    cpaOffsetSec: 7200
+  });
+  assert.equal(safeRisk.riskLevel, "green");
+  assert.equal(safeRisk.pc, 0);
+
+  // 5) End-to-End RF Link Budget, Deliverable Pass Volume & Profile Enrichment
+  const sLow = evaluateRfLinkBudget({ freqMhz: 2250, rangeKm: 1400, elevationDeg: 10, visible: true });
+  const kaLow = evaluateRfLinkBudget({ freqMhz: 26000, rangeKm: 1400, elevationDeg: 10, visible: true });
+  assert.ok(kaLow.atmLossDb > sLow.atmLossDb * 5, "Ka-band low-elevation atmospheric loss must far exceed S-band");
+
+  const ssoOrb = calculateOrbit(PRESET_ORBITS.find(p => p.id === "sso"));
+  const passes = predictGroundPasses(ssoOrb, GROUND_STATIONS[0], {
+    startUtcMs: Date.UTC(2026, 5, 21, 0, 0, 0),
+    hours: 24,
+    minElevationDeg: 10
+  });
+  const kaVolGb = estimatePassDataVolumeGB(passes[0], 26000);
+  const uhfVolGb = estimatePassDataVolumeGB(passes[0], 437);
+  assert.ok(kaVolGb > 5.0 && uhfVolGb < 0.01);
+
+  const prof = sampleOrbitProfile(ssoOrb, [149597870.7, 0, 0], 60, 0);
+  enrichProfileWithRfAndEps(prof.samples, ssoOrb, { freqMhz: 8400 });
+  assert.equal(typeof prof.samples[10].batterySocPct, "number");
+  assert.equal(typeof prof.samples[10].solarPowerW, "number");
+
+  // 6) GNSS Constellation GDOP / PDOP / HDOP / VDOP
+  const meoOrb = calculateOrbit(PRESET_ORBITS.find(p => p.id === "meo-nav"));
+  const walker = generateWalkerConstellation(meoOrb, { totalSats: 24, planes: 3, phasing: 1 }, 0, GROUND_STATIONS[0], 10);
+  assert.equal(walker.stationDop.feasible, true);
+  assert.ok(walker.stationDop.gdop > 1.0 && walker.stationDop.gdop < 5.0);
+  assert.ok(walker.stationDop.pdop < walker.stationDop.gdop);
+
+  const walkerCov = evaluateWalkerLatitudeCoverage(meoOrb, { totalSats: 24, planes: 3, phasing: 1 }, { minElevationDeg: 10, latStepDeg: 15 });
+  assert.ok(Number.isFinite(walkerCov.globalMeanPdop) && walkerCov.globalMeanPdop < 4.0);
+
+  const html = readFileSync("public/index.html", "utf8");
+  assert.ok(html.includes('id="autoFrozenOrbitBtn"'));
+  assert.ok(html.includes('id="lambertPlannerDetails"'));
+  assert.ok(html.includes('id="profileModeSwitch"'));
 });

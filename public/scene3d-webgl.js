@@ -1119,7 +1119,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   ghostGroup.add(ghostCore, ghostHalo);
   scene.add(ghostGroup);
 
-  // V8.0: 3D Close-Approach (CPA) Miss-Distance Laser Vector (zero-GC dynamic segment)
+  // V8.0 + V10.0: 3D Close-Approach (CPA) Miss-Distance Laser Vector + 3D RIC Covariance Uncertainty Ellipsoid
   const { geom: cpaMissGeom, attr: cpaMissAttr } = createDynamicLineGeom();
   const cpaMissLine = new THREE.Line(
     cpaMissGeom,
@@ -1128,8 +1128,44 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   cpaMissLine.frustumCulled = false;
   cpaMissLine.visible = false;
   scene.add(cpaMissLine);
+
+  const cpaEllipsoidMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false
+    })
+  );
+  cpaEllipsoidMesh.visible = false;
+  scene.add(cpaEllipsoidMesh);
   const tmpCpaAVec = new THREE.Vector3();
   const tmpCpaBVec = new THREE.Vector3();
+
+  // V10.0: 3D Lambert Spacecraft-to-Spacecraft Rendezvous Intercept Arc + Future Target Halo (zero-GC buffer)
+  const MAX_LAMBERT_PTS = 96;
+  const lambertPosBuffer = new Float32Array(MAX_LAMBERT_PTS * 3);
+  const lambertPosAttr = new THREE.Float32BufferAttribute(lambertPosBuffer, 3);
+  lambertPosAttr.setUsage(THREE.DynamicDrawUsage);
+  const lambertGeom = new THREE.BufferGeometry();
+  lambertGeom.setAttribute("position", lambertPosAttr);
+  lambertGeom.setDrawRange(0, 0);
+  const lambertArcLine = new THREE.Line(
+    lambertGeom,
+    new THREE.LineDashedMaterial({ color: 0x10b981, dashSize: 0.042, gapSize: 0.022, transparent: true, opacity: 0.96 })
+  );
+  lambertArcLine.frustumCulled = false;
+  lambertArcLine.visible = false;
+  scene.add(lambertArcLine);
+
+  const lambertTargetHalo = new THREE.Mesh(
+    new THREE.RingGeometry(0.032, 0.048, 24),
+    new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+  );
+  lambertTargetHalo.visible = false;
+  scene.add(lambertTargetHalo);
 
   // V9.0: Hill / Clohessy-Wiltshire LVLH Relative Motion Corridor (zero-GC pre-allocated buffer)
   const MAX_LVLH_PTS = 128;
@@ -1680,7 +1716,8 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       maneuverBurning = false,
       maneuverElapsedSec = null,
       cpaMissSegment = null,
-      lvlhRicTrack = null
+      lvlhRicTrack = null,
+      lambertArcEciKm = null
     } = frameArgs || {};
     if (!orbitResult) return false;
     resizeIfNeeded();
@@ -2064,15 +2101,54 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       ghostGroup.visible = false;
     }
 
-    // V8.0: 3D CPA Miss-Distance Highlight Vector
+    // V8.0 + V10.0: 3D CPA Miss-Distance Highlight Vector & 3D RIC Covariance Uncertainty Ellipsoid
     if (cpaMissSegment && Array.isArray(cpaMissSegment.aEciKm) && Array.isArray(cpaMissSegment.bEciKm)) {
       setEciKmToVec3(tmpCpaAVec, cpaMissSegment.aEciKm);
       setEciKmToVec3(tmpCpaBVec, cpaMissSegment.bEciKm);
       writeLineSegmentAttr(cpaMissAttr, tmpCpaAVec, tmpCpaBVec);
       cpaMissLine.computeLineDistances();
       cpaMissLine.visible = true;
+
+      const sig = cpaMissSegment.sigmaRicKm || [0.12, 0.85, 0.2];
+      // Exaggerate visual 3-sigma envelope cleanly to scene scale so cigar-shaped along-track covariance is legible
+      const visGain = Math.max(0.022, Math.min(0.11, camDist * 0.028));
+      const maxSig = Math.max(0.2, sig[0], sig[1], sig[2]);
+      cpaEllipsoidMesh.position.copy(tmpCpaAVec);
+      cpaEllipsoidMesh.quaternion.copy(satGroup.quaternion);
+      // satGroup basis: X = Cross-track (C), Y = Along-track (I), Z = Nadir (-R)
+      cpaEllipsoidMesh.scale.set(
+        visGain * Math.max(0.28, sig[2] / maxSig),
+        visGain * Math.max(0.45, (sig[1] / maxSig) * 1.65),
+        visGain * Math.max(0.24, sig[0] / maxSig)
+      );
+      cpaEllipsoidMesh.visible = true;
     } else {
       cpaMissLine.visible = false;
+      cpaEllipsoidMesh.visible = false;
+    }
+
+    // V10.0: 3D Lambert Spacecraft-to-Spacecraft Rendezvous Intercept Arc + Future Target Halo
+    if (Array.isArray(lambertArcEciKm) && lambertArcEciKm.length >= 2) {
+      const count = Math.min(MAX_LAMBERT_PTS, lambertArcEciKm.length);
+      for (let i = 0; i < count; i++) {
+        const pt = lambertArcEciKm[i];
+        lambertPosBuffer[i * 3] = pt[0] / R_EQ;
+        lambertPosBuffer[i * 3 + 1] = pt[2] / R_EQ;
+        lambertPosBuffer[i * 3 + 2] = -pt[1] / R_EQ;
+      }
+      lambertPosAttr.needsUpdate = true;
+      lambertGeom.setDrawRange(0, count);
+      lambertArcLine.computeLineDistances();
+      lambertArcLine.visible = true;
+
+      const endPt = lambertArcEciKm[count - 1];
+      lambertTargetHalo.position.set(endPt[0] / R_EQ, endPt[2] / R_EQ, -endPt[1] / R_EQ);
+      lambertTargetHalo.scale.setScalar(Math.max(0.65, Math.min(5.0, camera.position.distanceTo(lambertTargetHalo.position) * 0.24)));
+      lambertTargetHalo.lookAt(camera.position);
+      lambertTargetHalo.visible = true;
+    } else {
+      lambertArcLine.visible = false;
+      lambertTargetHalo.visible = false;
     }
 
     // Smooth 650ms Cubic-Ease-Out Camera Fly-To Progression

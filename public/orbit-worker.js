@@ -12,7 +12,8 @@ import {
   trueFromEccentric,
   keplerianToECI,
   evaluateGroundNetworkCoverage,
-  evaluateWalkerLatitudeCoverage
+  evaluateWalkerLatitudeCoverage,
+  planLambertRendezvous
 } from "./orbit-engine.js";
 import {
   propagateTLEToState,
@@ -89,6 +90,31 @@ export function executeAstrodynamicsJob(cmd, payload = {}) {
     }
     results.sort((a, b) => a.minRangeKm - b.minRangeKm);
     return results.slice(0, 6);
+  }
+
+  if (cmd === "lambertRendezvous") {
+    const {
+      r1Km,
+      v1KmS,
+      targetTleRaw,
+      startUtcMs,
+      tofSec,
+      autoOptimize = false,
+      periodHintSec = 5600,
+      ispSec = 315
+    } = payload;
+    return planLambertRendezvous({
+      r1Km,
+      v1KmS,
+      evalTargetStateAt: dtSec => {
+        const st = propagateTLEToState(targetTleRaw, new Date(startUtcMs + dtSec * 1000));
+        return { rEciKm: st.rEciKm, vEciKmS: st.vEciKmS };
+      },
+      tofSec,
+      autoOptimize,
+      periodHintSec,
+      ispSec
+    });
   }
 
   throw new Error(`Unknown worker command: ${cmd}`);
