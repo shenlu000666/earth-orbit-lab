@@ -25,7 +25,9 @@ import {
   generateEphemerisCSV,
   generateCCSDS_OEM,
   generatePassCalendarICS,
-  checkEarthLineOfSight
+  checkEarthLineOfSight,
+  solveSunSyncInclination,
+  evaluateManeuverTrajectoryAt
 } from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
 import {
@@ -345,7 +347,7 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "7.2.0");
+  assert.equal(healthJson.version, "8.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -992,4 +994,116 @@ test("V7.2: Compact KV tuple codec byte savings, cold-isolate hydration & pre-ba
   const cssSrc = readFileSync("public/styles.css", "utf8");
   const auroraBlock = cssSrc.slice(cssSrc.indexOf(".aurora-ambient {"), cssSrc.indexOf("[data-theme=\"paper\"] .aurora-ambient"));
   assert.ok(!auroraBlock.includes("filter: blur("), ".aurora-ambient must not trigger real-time fullscreen Gaussian blur");
+});
+
+test("V8.0: Analytical SSO solver, 3-stage maneuver flight playback, batch 48h Edge CPA screening & single-row HUD decluttering", async () => {
+  // 1) Analytical J2 Sun-Synchronous inclination solver matches +0.9856 deg/day solar rate
+  const sso705 = solveSunSyncInclination({ semiMajorAxisKm: EARTH.R_EQ + 705, eccentricity: 0 });
+  assert.equal(sso705.feasible, true);
+  assert.ok(sso705.inclinationDeg > 98.0 && sso705.inclinationDeg < 98.4, `Expected ~98.2 deg, got ${sso705.inclinationDeg}`);
+  const verifyOrb = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 705,
+    apogeeAltKm: 705,
+    inclinationDeg: sso705.inclinationDeg
+  });
+  assert.equal(verifyOrb.perturbations.isSunSync, true);
+  assert.ok(Math.abs(verifyOrb.perturbations.nodalPrecessionDegPerDay - 0.985647) < 0.003);
+
+  const ssoGeo = solveSunSyncInclination({ semiMajorAxisKm: EARTH.R_EQ + 35786, eccentricity: 0 });
+  assert.equal(ssoGeo.feasible, false);
+  assert.equal(ssoGeo.inclinationDeg, null);
+
+  // 2) 3-Stage continuous maneuver trajectory evaluator (Impulsive Hohmann & Edelbaum 3D Spiral)
+  const gtoTransferOrb = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 400,
+    apogeeAltKm: 400,
+    inclinationDeg: 28.5,
+    targetAltKm: 35786,
+    targetInclinationDeg: 0,
+    ispSec: 445
+  });
+  const st1 = evaluateManeuverTrajectoryAt(gtoTransferOrb, 100);
+  assert.equal(st1.stage, 1);
+  assert.ok(Math.abs(st1.radiusKm - (EARTH.R_EQ + 400)) < 5);
+
+  const coastSec = 0.32 * gtoTransferOrb.kinematics.periodSec;
+  const halfHohSec = 0.5 * gtoTransferOrb.hohmann.transferTimeMin * 60;
+  const st2 = evaluateManeuverTrajectoryAt(gtoTransferOrb, coastSec + halfHohSec);
+  assert.equal(st2.stage, 2);
+  assert.ok(st2.radiusKm > EARTH.R_EQ + 5000 && st2.radiusKm < EARTH.R_EQ + 35786);
+
+  const fullHohSec = gtoTransferOrb.hohmann.transferTimeMin * 60;
+  const st3 = evaluateManeuverTrajectoryAt(gtoTransferOrb, coastSec + fullHohSec + 600);
+  assert.equal(st3.stage, 3);
+  assert.ok(Math.abs(st3.radiusKm - gtoTransferOrb.hohmann.targetRadiusKm) < 1.0);
+
+  const spiralOrb = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 500,
+    apogeeAltKm: 500,
+    inclinationDeg: 51.6,
+    targetAltKm: 1200,
+    targetInclinationDeg: 53.0,
+    ispSec: 1650,
+    spacecraftMassKg: 1000,
+    thrustMN: 200
+  });
+  const sp2 = evaluateManeuverTrajectoryAt(spiralOrb, 0.32 * spiralOrb.kinematics.periodSec + 2000);
+  assert.equal(sp2.stage, 2);
+  assert.equal(sp2.burning, true);
+
+  // 3) Batch 48h Edge Orbital-Shell Conjunction Screening (`POST /api/conjunction` with `screenCatalog: true`)
+  const batchRes = await handleApiRequest(
+    new Request("https://earth-orbit-lab.pages.dev/api/conjunction", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        screenCatalog: true,
+        hours: 24,
+        startUtcMs: Date.UTC(2026, 10, 18, 0, 0, 0),
+        primaryOrbit: {
+          mode: "altitudes",
+          perigeeAltKm: 408,
+          apogeeAltKm: 418,
+          inclinationDeg: 51.64,
+          raanDeg: 45,
+          argPerigeeDeg: 30,
+          trueAnomalyDeg: 25
+        }
+      })
+    })
+  );
+  assert.equal(batchRes.status, 200);
+  const batchJson = await batchRes.json();
+  assert.equal(batchJson.ok, true);
+  assert.equal(batchJson.mode, "batch");
+  assert.ok(Array.isArray(batchJson.results) && batchJson.results.length >= 2);
+  assert.ok(batchJson.results[0].minRangeKm <= batchJson.results[1].minRangeKm);
+  assert.equal(batchJson.results[0].primaryEciKm.length, 3);
+  assert.equal(batchJson.results[0].secondaryEciKm.length, 3);
+
+  // 4) Daytime remote-sensing pass flag + single-row topbar / 3D globe raycast integrity
+  const ssoPasses = predictGroundPasses(verifyOrb, GROUND_STATIONS[0], {
+    startUtcMs: Date.UTC(2026, 5, 21, 0, 0, 0),
+    hours: 24,
+    minElevationDeg: 10
+  });
+  assert.ok(ssoPasses.length >= 1);
+  assert.equal(typeof ssoPasses[0].daylitImaging, "boolean");
+
+  const html = readFileSync("public/index.html", "utf8");
+  assert.ok(!html.includes('id="pipCollapseBtn"'), "Duplicate PiP collapse button must be removed");
+  assert.ok(html.includes('id="autoSsoIncBtn"'));
+  assert.ok(html.includes('id="toggleManeuverDemoBtn"'));
+  assert.ok(html.includes('id="scanEdgeCpaBtn"'));
+
+  const css = readFileSync("public/styles.css", "utf8");
+  const topbarStart = css.indexOf("\n.topbar {");
+  const topbarBlock = css.slice(topbarStart, css.indexOf("}", topbarStart));
+  assert.ok(topbarBlock.includes("flex-wrap: nowrap"), ".topbar must be strictly single-row nowrap");
+
+  const webgl = readFileSync("public/scene3d-webgl.js", "utf8");
+  assert.ok(webgl.includes("pickGlobeLatLonAtClientXY"), "3D globe direct station raycast must be exported");
 });

@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three-core.js";
 import { OrbitControls } from "./vendor/three-core.js";
 import { WORLD_LAND_RINGS } from "./vendor/world-land.js";
-import { EARTH, DEG2RAD, keplerianToECI, geodeticToECEF } from "./orbit-engine.js";
+import { EARTH, DEG2RAD, keplerianToECI, geodeticToECEF, eciToSubsatellitePoint } from "./orbit-engine.js";
 
 const R_EQ = EARTH.R_EQ;
 
@@ -1111,6 +1111,18 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   ghostGroup.add(ghostCore, ghostHalo);
   scene.add(ghostGroup);
 
+  // V8.0: 3D Close-Approach (CPA) Miss-Distance Laser Vector (zero-GC dynamic segment)
+  const { geom: cpaMissGeom, attr: cpaMissAttr } = createDynamicLineGeom();
+  const cpaMissLine = new THREE.Line(
+    cpaMissGeom,
+    new THREE.LineDashedMaterial({ color: 0xf43f5e, dashSize: 0.032, gapSize: 0.018, transparent: true, opacity: 0.96 })
+  );
+  cpaMissLine.frustumCulled = false;
+  cpaMissLine.visible = false;
+  scene.add(cpaMissLine);
+  const tmpCpaAVec = new THREE.Vector3();
+  const tmpCpaBVec = new THREE.Vector3();
+
   // V5-P2: 3D Raycaster & Smooth 650ms Cubic-Out Camera Fly-To State
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -1300,6 +1312,28 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     const hits = raycaster.intersectObjects(candidates, false);
     if (!hits.length) return null;
     return hits[0].object.userData || null;
+  }
+
+  /**
+   * V8.0: Direct 3D WGS-84 Ellipsoid Raycast -> Geodetic Latitude / Longitude
+   * Used when clicking on the 3D Earth with `pickStationArmed` or `Alt+Click` to place a ground station.
+   */
+  function pickGlobeLatLonAtClientXY(clientX, clientY, gmstRad) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    const hits = raycaster.intersectObject(earthMesh, false);
+    if (!hits.length) return null;
+    const p = hits[0].point;
+    const rEciKm = [p.x * R_EQ, -p.z * R_EQ, p.y * R_EQ];
+    const sub = eciToSubsatellitePoint(rEciKm, gmstRad);
+    return {
+      latDeg: Math.max(-89.5, Math.min(89.5, sub.latDeg)),
+      lonDeg: Math.max(-180, Math.min(180, sub.lonDeg))
+    };
   }
 
   function rebuildStaticOrbitGeometry(orbitResult, showTransfer, constellationData, gmst0 = 0) {
@@ -1646,7 +1680,9 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       showAngleGizmos = false,
       constellationData,
       secondarySatellites = [],
-      ghostEciKm = null
+      ghostEciKm = null,
+      maneuverBurning = false,
+      cpaMissSegment = null
     } = frameArgs || {};
     if (!orbitResult) return false;
     resizeIfNeeded();
@@ -1690,7 +1726,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       umbraConeMesh.quaternion.setFromUnitVectors(UP_AXIS, tmpAntiSun);
     }
     umbraConeMesh.visible = Boolean(showUmbraCone);
-    plumeMesh.visible = Boolean(showTransfer && orbitResult.hohmann?.isLowThrust);
+    plumeMesh.visible = Boolean(maneuverBurning || (showTransfer && orbitResult.hohmann?.isLowThrust));
 
     const el = orbitResult.elements;
     const hoh = orbitResult.hohmann;
@@ -1974,6 +2010,17 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       ghostGroup.visible = false;
     }
 
+    // V8.0: 3D CPA Miss-Distance Highlight Vector
+    if (cpaMissSegment && Array.isArray(cpaMissSegment.aEciKm) && Array.isArray(cpaMissSegment.bEciKm)) {
+      setEciKmToVec3(tmpCpaAVec, cpaMissSegment.aEciKm);
+      setEciKmToVec3(tmpCpaBVec, cpaMissSegment.bEciKm);
+      writeLineSegmentAttr(cpaMissAttr, tmpCpaAVec, tmpCpaBVec);
+      cpaMissLine.computeLineDistances();
+      cpaMissLine.visible = true;
+    } else {
+      cpaMissLine.visible = false;
+    }
+
     // Smooth 650ms Cubic-Ease-Out Camera Fly-To Progression
     let flyMoving = false;
     if (flyAnim.active) {
@@ -1996,6 +2043,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     resetCamera,
     flyToStation,
     pickAtClientXY,
+    pickGlobeLatLonAtClientXY,
     controls
   };
 }

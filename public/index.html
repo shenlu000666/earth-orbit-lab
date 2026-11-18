@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#03060d" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v7.0）：液态玻璃与沉浸光感双视觉引擎、10 卡万能卡片自由编排、全链路 SGP4 递推、多星 CPA 交会预警、脉冲霍曼与电推三维螺旋变轨。"
+    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v8.0）：极简无遮挡空间 HUD、液态玻璃与沉浸光感双引擎、SSO 倾角解析反算、三阶段动态变轨飞行演示、48h 边缘碰撞预警筛查。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="EARTH ORBIT LAB v7.0 · 地球卫星轨道与空间态势座舱" />
+  <meta property="og:title" content="EARTH ORBIT LAB v8.0 · 地球卫星轨道与空间态势座舱" />
   <meta
     property="og:description"
-    content="液态玻璃与沉浸光感双引擎 · 10 卡自由开关编排 · 全链路 SGP4 与 CPA 交会预警 · 多站多普勒测控。"
+    content="液态玻璃与极简双引擎 · 10 卡自由编排 · SSO 反算与动态变轨飞行 · 48h 边缘 CPA 碰撞筛查。"
   />
   <meta property="og:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -23,7 +23,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>EARTH ORBIT LAB · 地球卫星轨道与测控态势座舱</title>
-  <link rel="stylesheet" href="/styles.css?v=7.2.0" />
+  <link rel="stylesheet" href="/styles.css?v=8.0.0" />
 </head>
 <body data-layout="hud" data-fx="liquid">
   <!-- Precision Monoline Aerospace SVG Icon Sprite Sheet (Zero System Emojis) -->
@@ -178,7 +178,7 @@
         <div class="brand-title-row">
           <span class="mission-code">EARTH ORBIT LAB</span>
           <h1>地球卫星轨道与测控座舱</h1>
-          <span class="version-tag">v7.0</span>
+          <span class="version-tag">v8.0</span>
         </div>
       </div>
       <button
@@ -203,9 +203,14 @@
         >
           UTC —
         </button>
-        <button type="button" id="syncNowBtn" class="btn-small btn-icon-label" title="将仿真时钟同步至当前真实时刻">
+        <button
+          type="button"
+          id="syncNowBtn"
+          class="btn-small btn-icon-only"
+          title="将仿真时钟同步至当前真实时刻"
+          aria-label="同步至当前真实时刻"
+        >
           <svg class="ico"><use href="#i-sync"></use></svg>
-          <span>实时同步</span>
         </button>
       </div>
 
@@ -214,11 +219,7 @@
           <i id="eclipseLed" class="led led-warn" aria-hidden="true"></i>
           <span id="eclipseBadgeText">阳照区</span>
         </span>
-        <span id="regimeBadge" class="pill pill-cyan">LEO · 低地球轨道</span>
-        <span id="edgeBadge" class="pill pill-emerald">
-          <i class="led led-ok pulse-dot" aria-hidden="true"></i>
-          <span id="edgeBadgeText">EDGE 检测中</span>
-        </span>
+        <span id="regimeBadge" class="pill pill-cyan pill-truncate">LEO · 低地球轨道</span>
       </div>
 
       <div class="dropdown-wrap" id="cardCenterWrap">
@@ -228,10 +229,10 @@
           class="btn-small btn-icon-label"
           aria-expanded="false"
           aria-haspopup="dialog"
-          title="打开万能卡片管理中心：自由开关/隐藏任意模块卡片与切换一键场景编排"
+          title="打开万能卡片与光影控制中心：自由开关模块卡片、切换主题与分栏布局"
         >
           <svg class="ico"><use href="#i-cards"></use></svg>
-          <span>卡片中心</span>
+          <span class="cc-btn-label">卡片中心</span>
           <small id="cardCountBadge" class="card-count-pill">10/10</small>
         </button>
 
@@ -264,43 +265,69 @@
             </button>
           </div>
 
+          <!-- Quick Workspace Layout & Theme Strip inside Card Center -->
+          <div class="cc-mode-row" role="group" aria-label="工作台布局与配色切换">
+            <button type="button" id="ccLayoutToggleBtn" class="cc-mode-btn">
+              <svg class="ico"><use href="#i-layout"></use></svg>
+              <span id="ccLayoutToggleLabel">切换分栏科研工作台</span>
+            </button>
+            <button type="button" id="ccThemeToggleBtn" class="cc-mode-btn">
+              <svg class="ico"><use href="#i-sun"></use></svg>
+              <span id="ccThemeToggleLabel">切换论文白底印刷</span>
+            </button>
+          </div>
+
           <!-- 4 One-Click Scene Orchestration Presets -->
           <div class="cc-presets-bar" id="cardScenePresetsBar" aria-label="卡片场景一键预设"></div>
 
           <!-- 10 Individual Card Toggles -->
           <div class="cc-cards-grid" id="cardTogglesGrid" role="group" aria-label="模块卡片独立显隐开关"></div>
+
+          <!-- Edge Diagnostic Telemetry & Desktop Hotkey Footer -->
+          <div class="cc-footer-strip">
+            <span id="edgeBadge" class="cc-edge-status">
+              <i class="led led-ok pulse-dot" aria-hidden="true"></i>
+              <span id="edgeBadgeText">EDGE 检测中</span>
+            </span>
+            <span class="cc-hotkey-hint">Space 暂停 · [ ] 倍速 · C 参考系 · H 净空</span>
+          </div>
         </div>
       </div>
 
-      <button
-        type="button"
-        id="fxModeBtn"
-        class="btn-small btn-icon-label btn-fx-toggle active"
-        title="一键切换视觉引擎：「流光灵动（苹果液态玻璃 + 鸿蒙沉浸光感 + 物理弹簧动效）」↔「极简专注（零模糊扁平高对比）」"
-      >
-        <svg class="ico"><use href="#i-sparkle"></use></svg>
-        <span id="fxModeLabel">流光特效</span>
-      </button>
+      <div class="topbar-quick-icons" role="group" aria-label="快捷外观切换">
+        <button
+          type="button"
+          id="fxModeBtn"
+          class="btn-small btn-icon-only btn-fx-toggle active"
+          title="切换视觉引擎：流光灵动（液态玻璃）↔ 极简专注（扁平高对比）"
+          aria-label="切换视觉特效风格"
+        >
+          <svg class="ico"><use href="#i-sparkle"></use></svg>
+          <span id="fxModeLabel" class="sr-only">流光特效</span>
+        </button>
 
-      <button
-        type="button"
-        id="layoutModeBtn"
-        class="btn-small btn-icon-label"
-        title="在「全屏无界空间座舱 HUD」与「双栏科研工作台」布局之间切换"
-      >
-        <svg class="ico"><use href="#i-layout"></use></svg>
-        <span id="layoutModeLabel">分栏科研</span>
-      </button>
+        <button
+          type="button"
+          id="layoutModeBtn"
+          class="btn-small btn-icon-only"
+          title="切换工作台布局：全屏无界空间座舱 HUD ↔ 双栏科研工作台"
+          aria-label="切换工作台布局"
+        >
+          <svg class="ico"><use href="#i-layout"></use></svg>
+          <span id="layoutModeLabel" class="sr-only">分栏科研</span>
+        </button>
 
-      <button
-        type="button"
-        id="themeToggleBtn"
-        class="btn-small btn-icon-label"
-        title="切换深空暗场座舱主题 / 科研论文白底印刷主题"
-      >
-        <svg class="ico"><use href="#i-sun"></use></svg>
-        <span id="themeToggleLabel">论文白底</span>
-      </button>
+        <button
+          type="button"
+          id="themeToggleBtn"
+          class="btn-small btn-icon-only"
+          title="切换主题：深空暗场座舱 ↔ 科研论文白底印刷"
+          aria-label="切换深浅色主题"
+        >
+          <svg class="ico" id="themeToggleIcon"><use href="#i-sun"></use></svg>
+          <span id="themeToggleLabel" class="sr-only">论文白底</span>
+        </button>
+      </div>
 
       <div class="dropdown-wrap" id="exportMenuWrap">
         <button
@@ -438,56 +465,58 @@
             <p id="presetDesc" class="preset-desc"></p>
           </div>
 
-          <!-- Live CelesTrak TLE / Custom SGP4 -->
+          <!-- Live CelesTrak TLE / 4-in-1 Smart Omnibox -->
           <div id="sourceTleGroup" class="input-group-stack hidden">
             <div class="field search-field-wrap">
-              <label for="satSearchInput">全球在轨卫星检索（KV 实时库 · 支持一键加副星）</label>
+              <div class="field-top">
+                <label for="satSearchInput">全球在轨卫星全能检索（中英文名 / NORAD 编号回车）</label>
+                <button type="button" id="fetchLiveTleBtn" class="chip-btn" title="重新从 CelesTrak 拉取当前卫星最新实时星历">
+                  刷新星历
+                </button>
+              </div>
               <input
                 type="search"
                 id="satSearchInput"
                 class="search-input"
-                placeholder="输入中英文或编号：天和 / 北斗 / 伽利略 / 星链 / ISS / 48274…"
+                placeholder="搜 天和 / 北斗 / ISS 或输入 25544 回车直拉…"
                 autocomplete="off"
               />
               <div id="satSearchResults" class="search-results hidden" role="listbox" aria-label="卫星搜索候选列表"></div>
             </div>
-            <div class="field">
-              <label for="liveTleSelect">标杆航天器快速切换</label>
-              <div class="inline-row">
-                <select id="liveTleSelect" class="select-full"></select>
-                <button type="button" id="fetchLiveTleBtn" class="btn-small active btn-icon-label">
-                  <svg class="ico"><use href="#i-sync"></use></svg>
-                  <span>同步</span>
+
+            <div id="tleQuickChips" class="tle-quick-chips" role="group" aria-label="标杆在轨航天器一键切换"></div>
+            <select id="liveTleSelect" class="hidden" aria-hidden="true"></select>
+            <input type="hidden" id="customCatnrInput" value="25544" />
+
+            <details id="tleRawDetails" class="custom-station-box">
+              <summary>
+                <svg class="ico"><use href="#i-doc"></use></svg>
+                <span>高级：查看 / 粘贴自定义两行 TLE 报文</span>
+              </summary>
+              <div class="custom-station-form">
+                <textarea id="tleTextarea" class="tle-textarea" rows="3" spellcheck="false" aria-label="两行 TLE 星历报文"></textarea>
+                <button type="button" id="applyTleBtn" class="btn-edge btn-icon-label">
+                  <svg class="ico"><use href="#i-bolt"></use></svg>
+                  <span>全链路 SGP4 锁定解算</span>
                 </button>
               </div>
-            </div>
-            <div class="field">
-              <div class="field-top">
-                <label for="customCatnrInput">NORAD 目录编号</label>
-                <div class="inline-row">
-                  <div class="num-wrap">
-                    <input type="number" id="customCatnrInput" min="1" max="999999" placeholder="25544" value="25544" />
-                  </div>
-                  <button type="button" id="fetchCatnrBtn" class="btn-small">查询</button>
-                </div>
-              </div>
-            </div>
-            <div class="field">
-              <label for="tleTextarea">两行根数报文（2/3 行 TLE 原生 SGP4 递推）</label>
-              <textarea id="tleTextarea" class="tle-textarea" rows="3" spellcheck="false"></textarea>
-            </div>
-            <button type="button" id="applyTleBtn" class="btn-edge btn-icon-label">
-              <svg class="ico"><use href="#i-bolt"></use></svg>
-              <span>全链路 SGP4 锁定解算</span>
-            </button>
+            </details>
             <div id="tleStatusOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
           </div>
         </section>
 
-        <section class="panel-section">
+        <section id="classicalElementsSection" class="panel-section">
           <div class="section-header">
             <h2>古典轨道六根数</h2>
             <div class="inline-row">
+              <button
+                type="button"
+                id="toggleCompactSlidersBtn"
+                class="btn-small"
+                title="一键收起或展开滑块轨道，切换双列紧凑数值视图"
+              >
+                精简滑块
+              </button>
               <button
                 type="button"
                 id="lockBaselineBtn"
@@ -495,7 +524,7 @@
                 title="锁定当前轨道为基准方案 A，实时对比方案 B 参数差值"
               >
                 <svg class="ico"><use href="#i-pin"></use></svg>
-                <span id="lockBaselineLabel">锁定基准 A</span>
+                <span id="lockBaselineLabel">基准 A</span>
               </button>
               <div class="segmented" role="tablist" aria-label="轨道形状输入模式">
                 <button
@@ -617,6 +646,21 @@
                 </div>
               </div>
               <input type="range" id="inclinationRange" min="0" max="180" step="0.05" value="51.64" />
+              <div class="anchor-chips inc-smart-chips" aria-label="特征轨道倾角一键求解与锚点">
+                <button
+                  type="button"
+                  id="autoSsoIncBtn"
+                  class="chip-btn chip-accent"
+                  title="根据当前半长轴 a 与偏心率 e 解析求解 J₂ 太阳同步倾角 (Ω̇ = +0.9856°/d)"
+                >
+                  匹配 SSO 倾角
+                </button>
+                <button type="button" class="chip-btn" data-inc-snap="63.435" title="Molniya 闪电轨 / 冻轨临界倾角 (ω̇ = 0)">
+                  临界 63.43°
+                </button>
+                <button type="button" class="chip-btn" data-inc-snap="90" title="极地轨道 (i = 90°)">极轨 90°</button>
+                <button type="button" class="chip-btn" data-inc-snap="0" title="赤道顺行轨道 (i = 0°)">赤道 0°</button>
+              </div>
             </div>
 
             <div class="field">
@@ -675,10 +719,10 @@
                 type="button"
                 id="pickMapStationBtn"
                 class="btn-small btn-icon-label"
-                title="开启后点击 2D 雷达地图任意坐标放置自定义地面站（或按住 Alt 点击地图）"
+                title="开启后直接点击 3D 光学地球表面或 2D 地图任意位置放置自定义地面站（或按住 Alt 点击）"
               >
                 <svg class="ico"><use href="#i-crosshair"></use></svg>
-                <span id="pickMapStationLabel">图上选站</span>
+                <span id="pickMapStationLabel">球面/图上选站</span>
               </button>
             </div>
           </div>
@@ -789,12 +833,24 @@
 
         <section class="panel-section">
           <div class="section-header">
-            <h2>多星同屏追踪与星间链路 (ISL)</h2>
-            <button type="button" id="clearMultiSatBtn" class="btn-small">清空副星</button>
+            <h2>多星同屏与空间交会预警</h2>
+            <div class="inline-row">
+              <button
+                type="button"
+                id="scanEdgeCpaBtn"
+                class="btn-small active btn-icon-label"
+                title="调用 Cloudflare Edge 对未来 48h 同高度层在轨目标与副星执行高精度 SGP4 最近接近筛查"
+              >
+                <svg class="ico"><use href="#i-crosshair"></use></svg>
+                <span>48h 碰撞筛查</span>
+              </button>
+              <button type="button" id="clearMultiSatBtn" class="btn-small">清空</button>
+            </div>
           </div>
-          <p class="hint">勾选最多 6 颗在轨副星同屏 SGP4 递推，实时解算三维斜距与地球遮挡视通：</p>
+          <p class="hint">勾选最多 6 颗在轨副星同屏 SGP4 递推，或一键筛查 48h 轨道交会最近距离 (CPA)：</p>
           <div id="multiSatList" class="multi-sat-grid"></div>
           <div id="islReadoutBox" class="isl-readout hidden" role="status" aria-live="polite"></div>
+          <div id="edgeCpaOutput" class="isl-readout cpa-screen-panel hidden" role="status" aria-live="polite"></div>
         </section>
 
         <section class="panel-section">
@@ -896,9 +952,15 @@
             <span>在 3D 视图同屏渲染转移轨迹与目标圆轨</span>
           </label>
 
-          <button type="button" id="edgeVerifyBtn" class="btn-edge btn-icon-label">
+          <button type="button" id="toggleManeuverDemoBtn" class="btn-edge btn-maneuver-demo btn-icon-label">
+            <svg class="ico" id="maneuverDemoIcon"><use href="#i-play"></use></svg>
+            <span id="maneuverDemoBtnLabel">动态演示三阶段变轨飞行</span>
+          </button>
+          <div id="maneuverDemoBanner" class="maneuver-demo-banner hidden" role="status" aria-live="polite"></div>
+
+          <button type="button" id="edgeVerifyBtn" class="btn-small btn-edge-secondary btn-icon-label">
             <svg class="ico"><use href="#i-bolt"></use></svg>
-            <span>调用 Cloudflare Edge API 校核</span>
+            <span>调用 Cloudflare Edge API 校核预算</span>
           </button>
           <div id="edgeVerifyOutput" class="edge-output hidden" role="status" aria-live="polite"></div>
         </section>
@@ -1010,8 +1072,7 @@
             <div class="inline-row">
               <div id="subSatReadout" class="subsat-pill">0.00°N · 0.00°E</div>
               <button type="button" id="pipSizeBtn" class="btn-small pip-only-btn" title="放大或还原画中画雷达地图尺寸">放大</button>
-              <button type="button" id="pipCollapseBtn" class="btn-small pip-only-btn" title="折叠或展开二维星下点地图">收起</button>
-              <button type="button" class="card-micro-btn" data-card-collapse="map2d" title="折叠二维地图卡片内容" aria-label="折叠二维星下点地图卡">
+              <button type="button" class="card-micro-btn" data-card-collapse="map2d" title="折叠或展开二维地图卡片内容" aria-label="折叠二维星下点地图卡">
                 <svg class="ico"><use href="#i-minus"></use></svg>
               </button>
               <button type="button" class="card-micro-btn" data-card-hide="map2d" title="隐藏二维星下点地图卡（可在卡片中心重新开启）" aria-label="隐藏二维星下点地图卡">
@@ -1235,7 +1296,7 @@
                         <th id="passColAos">入境 AOS (UTC)</th>
                         <th>峰值仰角 TCA</th>
                         <th id="passColLos">出境 LOS (UTC)</th>
-                        <th>时长 / 光学可见</th>
+                        <th>时长 / 任务条件</th>
                       </tr>
                     </thead>
                     <tbody id="passTableBody"></tbody>
@@ -1333,7 +1394,7 @@
 
   <footer class="footer">
     <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 · J₂ = 1.08262668×10⁻³</span>
-    <span>EARTH ORBIT LAB v7.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
+    <span>EARTH ORBIT LAB v8.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
   </footer>
 
   <!-- Ctrl+K Mission Command Palette Modal -->

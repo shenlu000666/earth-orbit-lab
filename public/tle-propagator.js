@@ -417,7 +417,9 @@ export function findClosestApproach({
     cpaUtcMs: startUtcMs + best.dtSec * 1000,
     relSpeedKmS: Math.sqrt(best.v2),
     unobstructed: los.unobstructed,
-    minTangentAltKm: los.minTangentAltKm
+    minTangentAltKm: los.minTangentAltKm,
+    primaryEciKm: best.r1,
+    secondaryEciKm: best.r2
   };
 }
 
@@ -598,6 +600,8 @@ export function scanTLEConjunction24h(
     cpaUtcMs: startUtcMs + bestDt * 1000,
     relSpeedKmS: Math.sqrt(bestV2),
     unobstructed: los.unobstructed,
-    minTangentAltKm: los.minTangentAltKm
+    minTangentAltKm: los.minTangentAltKm,
+    primaryEciKm: [bestAx, bestAy, bestAz],
+    secondaryEciKm: [bestBx, bestBy, bestBz]
   };
 }

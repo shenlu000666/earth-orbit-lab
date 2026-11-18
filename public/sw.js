@@ -1,4 +1,4 @@
-const CACHE_NAME = "earth-orbit-lab-v7.2.0";
+const CACHE_NAME = "earth-orbit-lab-v8.0.0";
 const CORE_SHELL = [
   "/",
   "/index.html",

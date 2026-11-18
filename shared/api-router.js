@@ -1,6 +1,15 @@
-import { PRESET_ORBITS, GROUND_STATIONS, calculateOrbit } from "../public/orbit-engine.js";
+import {
+  EARTH,
+  DEG2RAD,
+  PRESET_ORBITS,
+  GROUND_STATIONS,
+  calculateOrbit,
+  solveKepler,
+  trueFromEccentric,
+  keplerianToECI
+} from "../public/orbit-engine.js";
 import { LIVE_TLE_SATELLITES, BILINGUAL_SAT_KEYWORDS } from "../public/tle-catalog.js";
-import { scanTLEConjunction24h } from "../public/tle-propagator.js";
+import { propagateTLEToState, findClosestApproach, scanTLEConjunction24h } from "../public/tle-propagator.js";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -1238,7 +1247,10 @@ async function handleTleEndpoint(request, url, env, ctx) {
 }
 
 /**
- * 24-Hour Orbital Conjunction / Closest-Point-of-Approach (CPA) Edge Screening (`POST /api/conjunction`)
+ * 24h–48h Orbital Conjunction / Closest-Point-of-Approach (CPA) Edge Screening (`POST /api/conjunction`)
+ * Supports both:
+ *  - Single pair (`primaryTle`/`catnrA` + `secondaryTle`/`catnrB`)
+ *  - Batch orbital-shell screening (`screenCatalog: true` or `secondaryCatnrs: [...]` with TLE or `primaryOrbit`)
  */
 async function handleConjunctionEndpoint(request, env, ctx) {
   if (request.method !== "POST") {
@@ -1248,6 +1260,136 @@ async function handleConjunctionEndpoint(request, env, ctx) {
     const body = await readBoundedJson(request, MAX_POST_BODY_BYTES);
     let primaryTle = typeof body?.primaryTle === "string" ? body.primaryTle.trim() : "";
     let secondaryTle = typeof body?.secondaryTle === "string" ? body.secondaryTle.trim() : "";
+    const startUtcMs = Number.isFinite(Number(body?.startUtcMs)) ? Number(body.startUtcMs) : Date.now();
+    const hours = Math.max(1, Math.min(48, Number(body?.hours) || 24));
+
+    const isBatchScreen = Boolean(body?.screenCatalog) || Array.isArray(body?.secondaryCatnrs);
+    if (isBatchScreen) {
+      const indexed = await getOrLoadIndexedCatalog(env, ctx);
+      const primaryCatnr = Number(body?.catnrA) || 0;
+      if (!primaryTle && primaryCatnr > 0) {
+        const satA = await resolveSingleCatnrTle(primaryCatnr, indexed, request, ctx);
+        if (satA) primaryTle = `${satA.name}\n${satA.line1}\n${satA.line2}`;
+      }
+
+      let primaryShellRp = EARTH.R_EQ + 400;
+      let primaryShellRa = EARTH.R_EQ + 420;
+      let evalPrimaryStateAt = null;
+
+      if (primaryTle) {
+        const pInit = propagateTLEToState(primaryTle, new Date(startUtcMs));
+        primaryShellRp = EARTH.R_EQ + pInit.meanElements.perigeeAltKm;
+        primaryShellRa = EARTH.R_EQ + pInit.meanElements.apogeeAltKm;
+      } else if (body?.primaryOrbit && typeof body.primaryOrbit === "object") {
+        const res = calculateOrbit(body.primaryOrbit);
+        const el = res.elements;
+        const kin = res.kinematics;
+        const pert = res.perturbations;
+        primaryShellRp = el.perigeeRadiusKm;
+        primaryShellRa = el.apogeeRadiusKm;
+        const incRad = el.inclinationDeg * DEG2RAD;
+        const raan0 = el.raanDeg * DEG2RAD;
+        const argp0 = el.argPerigeeDeg * DEG2RAD;
+        const M0 = el.meanAnomalyDeg * DEG2RAD;
+        const raanDot = (pert.nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+        const argpDot = (pert.apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+        evalPrimaryStateAt = dtSec => {
+          const M = M0 + kin.meanMotionRadPerSec * dtSec;
+          const E = solveKepler(M, el.eccentricity);
+          const nuRad = trueFromEccentric(E, el.eccentricity);
+          const kv = keplerianToECI({
+            aKm: el.semiMajorAxisKm,
+            e: el.eccentricity,
+            incRad,
+            raanRad: raan0 + raanDot * dtSec,
+            argPerigeeRad: argp0 + argpDot * dtSec,
+            nuRad
+          });
+          return { rEciKm: kv.rEci, vEciKmS: kv.vEci };
+        };
+      } else {
+        return Response.json(
+          { ok: false, error: "primaryTle, catnrA, or primaryOrbit required for batch screening" },
+          { status: 400, headers: JSON_HEADERS }
+        );
+      }
+
+      const candidateMap = new Map();
+      const explicitIds = Array.isArray(body?.secondaryCatnrs)
+        ? body.secondaryCatnrs.map(Number).filter(n => Number.isInteger(n) && n > 0 && n !== primaryCatnr).slice(0, 6)
+        : [];
+      for (const cid of explicitIds) {
+        const resolved = await resolveSingleCatnrTle(cid, indexed, request, ctx);
+        if (resolved && kvCharValid(resolved)) candidateMap.set(resolved.catnr, resolved);
+      }
+
+      // Fill remaining slots up to 8 with closest co-altitude orbital-shell neighbors from the KV catalog
+      const primaryMeanR = 0.5 * (primaryShellRp + primaryShellRa);
+      const catalogSats = indexed?.payload?.satellites || LIVE_TLE_SATELLITES;
+      const shellRanked = [];
+      for (let i = 0; i < catalogSats.length; i++) {
+        const sat = catalogSats[i];
+        if (!sat || sat.catnr === primaryCatnr || candidateMap.has(sat.catnr) || !kvCharValid(sat)) continue;
+        const rev = Number(sat.revPerDay) || 0;
+        if (rev <= 0.04) continue;
+        const nRadS = (rev * 2 * Math.PI) / EARTH.SOLAR_DAY;
+        const aCand = Math.cbrt(EARTH.MU / (nRadS * nRadS));
+        const gap =
+          aCand < primaryShellRp
+            ? primaryShellRp - aCand
+            : aCand > primaryShellRa
+            ? aCand - primaryShellRa
+            : 0;
+        const score = gap + 0.28 * Math.abs(aCand - primaryMeanR);
+        shellRanked.push({ sat, score });
+      }
+      shellRanked.sort((a, b) => a.score - b.score);
+      for (let i = 0; i < shellRanked.length && candidateMap.size < 8; i++) {
+        const s = shellRanked[i].sat;
+        candidateMap.set(s.catnr, s);
+      }
+
+      const results = [];
+      for (const cand of candidateMap.values()) {
+        const candRaw = `${cand.name}\n${cand.line1}\n${cand.line2}`;
+        if (primaryTle && candRaw.includes(primaryTle.split("\n").pop()?.trim() || "__none__")) continue;
+        try {
+          const cpa = primaryTle
+            ? scanTLEConjunction24h(primaryTle, candRaw, { startUtcMs, hours, coarseStepSec: 90 })
+            : findClosestApproach({
+                evalPrimaryStateAt,
+                secondaryTleRaw: candRaw,
+                startUtcMs,
+                hours,
+                coarseStepSec: 90
+              });
+          if (cpa && cpa.minRangeKm > 0.001) {
+            results.push({
+              catnr: cand.catnr,
+              name: cand.name,
+              line1: cand.line1,
+              line2: cand.line2,
+              ...cpa
+            });
+          }
+        } catch {
+          // Skip unpropagatable candidate
+        }
+      }
+      results.sort((a, b) => a.minRangeKm - b.minRangeKm);
+      return Response.json(
+        {
+          ok: true,
+          mode: "batch",
+          colo: request.cf?.colo || "EDGE",
+          hours,
+          catalogSize: catalogSats.length,
+          screenedCount: results.length,
+          results: results.slice(0, 6)
+        },
+        { headers: JSON_HEADERS }
+      );
+    }
 
     if ((!primaryTle && body?.catnrA) || (!secondaryTle && body?.catnrB)) {
       const indexed = await getOrLoadIndexedCatalog(env, ctx);
@@ -1268,8 +1410,6 @@ async function handleConjunctionEndpoint(request, env, ctx) {
       );
     }
 
-    const startUtcMs = Number.isFinite(Number(body.startUtcMs)) ? Number(body.startUtcMs) : Date.now();
-    const hours = Math.max(1, Math.min(48, Number(body.hours) || 24));
     const cpa = scanTLEConjunction24h(primaryTle, secondaryTle, { startUtcMs, hours, coarseStepSec: 60 });
     if (!cpa) {
       return Response.json({ ok: false, error: "Failed to propagate TLE pair" }, { status: 400, headers: JSON_HEADERS });
@@ -1369,7 +1509,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       Response.json(
         {
           ok: true,
-          version: "7.2.0",
+          version: "8.0.0",
           service: "earth-orbit-lab",
           platform,
           kvBound: Boolean(env?.ORBIT_KV),

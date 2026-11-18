@@ -713,6 +713,7 @@ export function scanPassesWithEvaluator(
           sunElevationAtTcaDeg: sunLookAtStation.elevationDeg,
           satSunlitAtTca: !satShadowAtTca.inShadow,
           opticalVisible,
+          daylitImaging: Boolean(!satShadowAtTca.inShadow && sunLookAtStation.elevationDeg >= 8),
           skyArc
         });
         if (passes.length >= maxPasses) break;
@@ -1677,4 +1678,170 @@ export function generatePassCalendarICS(passes, { satName = "卫星", stationNam
 
   lines.push("END:VCALENDAR");
   return lines.join("\r\n") + "\r\n";
+}
+
+/**
+ * Analytical J2 Sun-Synchronous Orbit (SSO) inclination solver:
+ * Solves cos(i_SSO) = -Omega_dot_SSO / [1.5 * J2 * (R_eq / p)^2 * sqrt(mu / a^3)]
+ * where Omega_dot_SSO = 360 deg / 365.2421897 days = 1.99106385e-7 rad/s (+0.985647 deg/day).
+ */
+export function solveSunSyncInclination({ semiMajorAxisKm, eccentricity = 0 } = {}) {
+  const aKm = Math.max(EARTH.R_EQ + 80, Number(semiMajorAxisKm) || EARTH.R_EQ + 705);
+  const e = clamp(Number(eccentricity) || 0, 0, 0.95);
+  const pKm = aKm * (1 - e * e);
+  const nRadS = Math.sqrt(EARTH.MU / (aKm * aKm * aKm));
+  const j2Factor = 1.5 * EARTH.J2 * Math.pow(EARTH.R_EQ / pKm, 2) * nRadS;
+  const targetOmegaDotRadS = (2 * Math.PI) / (365.2421897 * EARTH.SOLAR_DAY);
+  const cosI = -targetOmegaDotRadS / Math.max(1e-15, j2Factor);
+
+  if (Math.abs(cosI) > 1) {
+    return {
+      feasible: false,
+      cosI,
+      inclinationDeg: null,
+      maxSsoAltKm: 5974
+    };
+  }
+  return {
+    feasible: true,
+    cosI,
+    inclinationDeg: Math.acos(cosI) * RAD2DEG,
+    maxSsoAltKm: 5974
+  };
+}
+
+/**
+ * Continuous 3-Stage Orbital Maneuver Trajectory Evaluator (for live 3D/2D Maneuver Playback):
+ *  - Stage 1: Initial orbit coasting to Perigee burn point
+ *  - Stage 2: Impulsive Hohmann transfer half-ellipse OR 9-turn Edelbaum low-thrust 3D spiral
+ *  - Stage 3: Post-circularization Target Circular Orbit cruise
+ */
+export function evaluateManeuverTrajectoryAt(orbitResult, elapsedSec = 0) {
+  const el = orbitResult.elements;
+  const kin = orbitResult.kinematics;
+  const hoh = orbitResult.hohmann;
+
+  const inc0Rad = el.inclinationDeg * DEG2RAD;
+  const targetIncRad = hoh.targetInclinationDeg * DEG2RAD;
+  const raanRad = el.raanDeg * DEG2RAD;
+  const argpRad = el.argPerigeeDeg * DEG2RAD;
+
+  const coastSec = 0.32 * kin.periodSec;
+  const rawHohmannSec = Math.max(600, hoh.transferTimeMin * 60);
+  const transferDurSec = hoh.isLowThrust
+    ? Math.max(kin.periodSec * 2.4, Math.min(rawHohmannSec * 1.8, 16000))
+    : rawHohmannSec;
+  const targetPeriodSec = 2 * Math.PI * Math.sqrt(Math.pow(hoh.targetRadiusKm, 3) / EARTH.MU);
+  const cruiseSec = 0.55 * targetPeriodSec;
+  const cycleSec = coastSec + transferDurSec + cruiseSec;
+  const t = ((elapsedSec % cycleSec) + cycleSec) % cycleSec;
+
+  if (t < coastSec) {
+    const frac = t / coastSec;
+    const M = (frac - 1) * 0.32 * 2 * Math.PI;
+    const mPos = ((M % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const E = solveKepler(mPos, el.eccentricity);
+    const nuRad = trueFromEccentric(E, el.eccentricity);
+    const pv = keplerianToECI({
+      aKm: el.semiMajorAxisKm,
+      e: el.eccentricity,
+      incRad: inc0Rad,
+      raanRad,
+      argPerigeeRad: argpRad,
+      nuRad
+    });
+    return {
+      stage: 1,
+      progress: frac,
+      burning: frac > 0.92,
+      phaseLabel: "阶段 1/3 · 初始轨滑行接近点火点",
+      rEciKm: pv.rEci,
+      vEciKmS: pv.vEci,
+      radiusKm: pv.rKm,
+      speedKmS: Math.hypot(pv.vEci[0], pv.vEci[1], pv.vEci[2]),
+      nuDeg: nuRad * RAD2DEG
+    };
+  }
+
+  if (t < coastSec + transferDurSec) {
+    const u = (t - coastSec) / transferDurSec;
+    if (hoh.isLowThrust) {
+      const spiralTurns = 9;
+      const aStep = el.semiMajorAxisKm + (hoh.targetRadiusKm - el.semiMajorAxisKm) * u;
+      const eStep = el.eccentricity * (1 - u);
+      const incStep = inc0Rad + (targetIncRad - inc0Rad) * u;
+      const nuStep = u * spiralTurns * 2 * Math.PI;
+      const pv = keplerianToECI({
+        aKm: aStep,
+        e: eStep,
+        incRad: incStep,
+        raanRad,
+        argPerigeeRad: argpRad,
+        nuRad: nuStep
+      });
+      return {
+        stage: 2,
+        progress: u,
+        burning: true,
+        phaseLabel: `阶段 2/3 · 电推三维螺旋升轨 (${Math.round(u * 100)}%)`,
+        rEciKm: pv.rEci,
+        vEciKmS: pv.vEci,
+        radiusKm: pv.rKm,
+        speedKmS: Math.hypot(pv.vEci[0], pv.vEci[1], pv.vEci[2]),
+        nuDeg: ((nuStep * RAD2DEG) % 360 + 360) % 360
+      };
+    }
+
+    // Impulsive Hohmann half-ellipse (exact Keplerian time-of-flight progression from Perigee/Apogee)
+    const ascending = hoh.targetRadiusKm >= el.perigeeRadiusKm;
+    const tArgpRad = hoh.transferArgPerigeeDeg * DEG2RAD;
+    const mTrans = ascending ? u * Math.PI : Math.PI + u * Math.PI;
+    const eTrans = solveKepler(mTrans % (2 * Math.PI), hoh.transferEccentricity);
+    const nuTrans = ascending ? trueFromEccentric(eTrans, hoh.transferEccentricity) : u * Math.PI;
+    const interpInc = inc0Rad + (targetIncRad - inc0Rad) * u;
+    const pv = keplerianToECI({
+      aKm: hoh.transferSemiMajorAxisKm,
+      e: hoh.transferEccentricity,
+      incRad: interpInc,
+      raanRad,
+      argPerigeeRad: tArgpRad,
+      nuRad: ascending ? nuTrans : u * Math.PI
+    });
+    return {
+      stage: 2,
+      progress: u,
+      burning: u < 0.05 || u > 0.95,
+      phaseLabel: `阶段 2/3 · 霍曼转移椭圆爬升 (${Math.round(u * 100)}%)`,
+      rEciKm: pv.rEci,
+      vEciKmS: pv.vEci,
+      radiusKm: pv.rKm,
+      speedKmS: Math.hypot(pv.vEci[0], pv.vEci[1], pv.vEci[2]),
+      nuDeg: (u * 180) % 360
+    };
+  }
+
+  // Stage 3: Post-circularization Target Circular Orbit cruise
+  const cruiseElapsed = t - coastSec - transferDurSec;
+  const ascending = hoh.targetRadiusKm >= el.perigeeRadiusKm;
+  const entryArgLatRad = (hoh.transferArgPerigeeDeg * DEG2RAD) + Math.PI;
+  const nuTarget = entryArgLatRad + (cruiseElapsed / targetPeriodSec) * 2 * Math.PI;
+  const pv = keplerianToECI({
+    aKm: hoh.targetRadiusKm,
+    e: 0,
+    incRad: targetIncRad,
+    raanRad,
+    argPerigeeRad: ascending ? 0 : 0,
+    nuRad: nuTarget
+  });
+  return {
+    stage: 3,
+    progress: cruiseElapsed / cruiseSec,
+    burning: cruiseElapsed < 0.03 * cruiseSec,
+    phaseLabel: "阶段 3/3 · 已入轨目标圆轨道巡航",
+    rEciKm: pv.rEci,
+    vEciKmS: pv.vEci,
+    radiusKm: pv.rKm,
+    speedKmS: Math.hypot(pv.vEci[0], pv.vEci[1], pv.vEci[2]),
+    nuDeg: ((nuTarget * RAD2DEG) % 360 + 360) % 360
+  };
 }

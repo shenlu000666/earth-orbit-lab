@@ -114,6 +114,27 @@
   gap: 5px;
 }
 
+.btn-icon-only {
+  width: 28px;
+  height: 28px;
+  padding: 0 !important;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Precision Status LEDs (Zero Emoji) */
 .led {
   display: inline-block;
@@ -463,21 +484,22 @@ body[data-fx="minimal"] *::after {
   box-shadow: inset 0 -1px 0 rgba(125, 211, 252, 0.15), 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
-/* Ultra-Slim Top Telemetry Header
+/* Ultra-Slim Single-Row Top Telemetry Header (46px fixed height, zero wrap on desktop/laptop!)
    NOTE: `backdrop-filter` lives on `.topbar::before` (leaf pseudo-element) rather than `.topbar`
    so `.topbar` never forms a CSS Backdrop Root that blocks `backdrop-filter` on child popovers! */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 40;
-  min-height: 48px;
+  height: 46px;
+  min-height: 46px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding: 6px 16px;
+  gap: 8px;
+  padding: 4px 14px;
   background: transparent;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .topbar::before {
@@ -580,16 +602,24 @@ body[data-fx="minimal"] *::after {
 .topbar-meta {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .clock-cluster,
-.status-capsule {
+.status-capsule,
+.topbar-quick-icons {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.pill-truncate {
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pill {
@@ -887,7 +917,7 @@ body.card-off-map2d .viz-grid {
   /* Compact Dynamic-Island Liquid Glass Camera Capsule (Zero Corridor Collision!) */
   body[data-layout="hud"] .viz-header-3d {
     position: fixed;
-    top: 56px;
+    top: 54px;
     left: calc(50vw - 10px);
     transform: translateX(-50%);
     z-index: 22;
@@ -944,17 +974,7 @@ body.card-off-map2d .viz-grid {
   }
 
   body[data-layout="hud"] #hud3dOverlay {
-    position: fixed;
-    top: auto;
-    bottom: 184px;
-    left: 374px;
-    z-index: 20;
-    transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-  }
-
-  body[data-layout="hud"].left-collapsed #hud3dOverlay,
-  body[data-layout="hud"].card-off-console #hud3dOverlay {
-    left: 16px;
+    display: none !important;
   }
 
   body[data-layout="hud"] .canvas-legend-3d {
@@ -991,7 +1011,7 @@ body.card-off-map2d .viz-grid {
   /* Floating Left Tactical Console + Slide-Out Drawer Handle */
   body[data-layout="hud"] .controls-panel {
     position: fixed;
-    top: 56px;
+    top: 54px;
     left: 10px;
     bottom: 10px;
     width: 352px;
@@ -1041,7 +1061,7 @@ body.card-off-map2d .viz-grid {
   /* Floating Top-Right Picture-in-Picture 2D Tactical Radar Minimap */
   body[data-layout="hud"] .viz-card-2d {
     position: fixed;
-    top: 56px;
+    top: 54px;
     right: 10px;
     width: 392px;
     z-index: 24;
@@ -1828,6 +1848,62 @@ input[type="range"]::-moz-range-thumb {
   background: rgba(56, 189, 248, 0.24);
 }
 
+.btn-edge-secondary {
+  width: 100%;
+  justify-content: center;
+  padding: 6px 10px;
+}
+
+.btn-maneuver-demo.active {
+  border-color: rgba(245, 158, 11, 0.72);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(56, 189, 248, 0.18));
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
+}
+
+.maneuver-demo-banner {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.69rem;
+  color: var(--amber);
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.tle-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.inc-smart-chips {
+  margin-top: 3px;
+}
+
+.chip-accent {
+  border-color: rgba(56, 189, 248, 0.5) !important;
+  background: rgba(56, 189, 248, 0.14) !important;
+  color: var(--cyan-strong) !important;
+}
+
+#classicalElementsSection.sliders-compact input[type="range"] {
+  display: none;
+}
+
+#classicalElementsSection.sliders-compact .input-group-stack {
+  gap: 5px;
+}
+
+.cpa-screen-panel {
+  max-height: 175px;
+  overflow-y: auto;
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+body.globe-pick-armed #orbitWebglCanvas {
+  cursor: crosshair !important;
+}
+
 .edge-output {
   font-family: "JetBrains Mono", monospace;
   font-size: 0.68rem;
@@ -2390,6 +2466,17 @@ input:focus-visible {
   margin-left: 4px;
 }
 
+.badge-imaging {
+  display: inline-block;
+  font-size: 0.62rem;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: var(--emerald);
+  margin-left: 4px;
+}
+
 /* Detailed Physics KV Cards */
 .details-grid {
   display: grid;
@@ -2581,6 +2668,59 @@ input:focus-visible {
   font-size: 0.64rem;
   color: var(--text-muted);
   line-height: 1.35;
+}
+
+.cc-mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.cc-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.cc-mode-btn:hover {
+  border-color: var(--cyan);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--text-heading);
+}
+
+.cc-footer-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.63rem;
+  color: var(--text-muted);
+}
+
+.cc-edge-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-main);
+}
+
+.cc-hotkey-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cc-presets-bar {
@@ -2933,9 +3073,27 @@ body[data-fx="liquid"] .card-micro-btn:active {
   color: var(--cyan-strong);
 }
 
+/* Instant Pure-Horizon Temporary Cinema Toggle (`H` hotkey) */
+body.pure-horizon-temp .controls-panel,
+body.pure-horizon-temp .hud-drawer-tab,
+body.pure-horizon-temp .viz-card-2d,
+body.pure-horizon-temp .bottom-hud-dock,
+body.pure-horizon-temp .viz-header-3d,
+body.pure-horizon-temp .canvas-legend-3d {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Responsive Tablet & Mobile */
 @media (max-width: 1540px) {
   .mission-code {
+    display: none;
+  }
+}
+
+@media (max-width: 1320px) {
+  .cmd-trigger-btn kbd,
+  #eclipseBadgeText {
     display: none;
   }
 }
@@ -2969,17 +3127,25 @@ body[data-fx="liquid"] .card-micro-btn:active {
   }
 }
 
+@media (max-width: 940px) {
+  #regimeBadge {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
   .topbar {
-    padding: 6px 10px;
-    gap: 6px;
+    padding: 4px 10px;
+    gap: 5px;
   }
 
   .cmd-trigger-btn span,
   .cmd-trigger-btn kbd,
-  #layoutModeBtn,
+  .cc-btn-label,
+  .topbar-quick-icons,
+  #eclipseBadge,
   #regimeBadge,
-  #syncNowBtn span {
+  .cc-hotkey-hint {
     display: none;
   }
 
