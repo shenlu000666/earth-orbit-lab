@@ -7,7 +7,7 @@ const JSON_HEADERS = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
   "access-control-allow-headers": "content-type, if-none-match"
 };
 
@@ -79,12 +79,15 @@ const OPENAPI_BODY_BYTES = TEXT_ENCODER.encode(
   })
 );
 
-// Per-isolate random salt so raw client IPs are never retained in V8 Isolate RAM
-const RATE_SALT = (() => {
-  const arr = new Uint32Array(2);
-  crypto.getRandomValues(arr);
-  return arr;
-})();
+// Lazily initialized per-isolate random salt (never call crypto.getRandomValues in Workers global scope!)
+let lazyRateSalt = null;
+function getRateSalt() {
+  if (!lazyRateSalt) {
+    lazyRateSalt = new Uint32Array(2);
+    crypto.getRandomValues(lazyRateSalt);
+  }
+  return lazyRateSalt;
+}
 
 // Ephemeral fallback store, 3-tier share LRU, O(1) ring-buffer rate map & single-flight catalog state
 const memoryShareFallback = new Map();
@@ -125,8 +128,9 @@ function putShareLru(id, record, scopeTag) {
 }
 
 function hashClientRateKey(rawIp) {
-  let h1 = (0x811c9dc5 ^ RATE_SALT[0]) >>> 0;
-  let h2 = (0x01000193 ^ RATE_SALT[1]) >>> 0;
+  const salt = getRateSalt();
+  let h1 = (0x811c9dc5 ^ salt[0]) >>> 0;
+  let h2 = (0x01000193 ^ salt[1]) >>> 0;
   for (let i = 0; i < rawIp.length; i++) {
     const ch = rawIp.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
@@ -1295,55 +1299,63 @@ export async function readBoundedJson(request, maxBytes = MAX_POST_BODY_BYTES) {
  */
 export async function handleApiRequest(request, { platform = "Cloudflare Edge", env = null, ctx = null } = {}) {
   const url = new URL(request.url);
+  const isHead = request.method === "HEAD";
+  const isRead = request.method === "GET" || isHead;
+  const finalize = async respPromise => {
+    const resp = await respPromise;
+    return isHead && resp.body !== null ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
+  };
 
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: JSON_HEADERS });
   }
 
-  if (url.pathname === "/api/health") {
-    return Response.json(
-      {
-        ok: true,
-        version: "7.1.0",
-        service: "earth-orbit-lab",
-        platform,
-        kvBound: Boolean(env?.ORBIT_KV),
-        hotCatalogWarm: Boolean(isolateCatalogSlot),
-        shareLruSize: isolateShareLru.size,
-        colo: request.cf?.colo || "EDGE",
-        country: request.cf?.country || "GLOBAL",
-        timestamp: new Date().toISOString()
-      },
-      { headers: JSON_HEADERS }
+  if (url.pathname === "/api/health" && isRead) {
+    return finalize(
+      Response.json(
+        {
+          ok: true,
+          version: "7.1.0",
+          service: "earth-orbit-lab",
+          platform,
+          kvBound: Boolean(env?.ORBIT_KV),
+          hotCatalogWarm: Boolean(isolateCatalogSlot),
+          shareLruSize: isolateShareLru.size,
+          colo: request.cf?.colo || "EDGE",
+          country: request.cf?.country || "GLOBAL",
+          timestamp: new Date().toISOString()
+        },
+        { headers: JSON_HEADERS }
+      )
     );
   }
 
-  if (url.pathname === "/api/openapi.json" && request.method === "GET") {
+  if (url.pathname === "/api/openapi.json" && isRead) {
     if (request.headers.get("if-none-match") === OPENAPI_ETAG) {
       return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag: OPENAPI_ETAG } });
     }
-    return new Response(OPENAPI_BODY_BYTES, {
+    return new Response(isHead ? null : OPENAPI_BODY_BYTES, {
       status: 200,
       headers: { ...TLE_HTTP_HEADERS, etag: OPENAPI_ETAG }
     });
   }
 
-  if (url.pathname === "/api/presets" && request.method === "GET") {
+  if (url.pathname === "/api/presets" && isRead) {
     if (request.headers.get("if-none-match") === PRESETS_ETAG) {
       return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag: PRESETS_ETAG } });
     }
-    return new Response(PRESETS_BODY_BYTES, {
+    return new Response(isHead ? null : PRESETS_BODY_BYTES, {
       status: 200,
       headers: { ...TLE_HTTP_HEADERS, etag: PRESETS_ETAG }
     });
   }
 
-  if (url.pathname === "/api/tle" && request.method === "GET") {
-    return handleTleEndpoint(request, url, env, ctx);
+  if (url.pathname === "/api/tle" && isRead) {
+    return finalize(handleTleEndpoint(request, url, env, ctx));
   }
 
-  if (url.pathname === "/api/satellites" && request.method === "GET") {
-    return handleSatelliteSearchEndpoint(request, url, env, ctx);
+  if (url.pathname === "/api/satellites" && isRead) {
+    return finalize(handleSatelliteSearchEndpoint(request, url, env, ctx));
   }
 
   if (url.pathname === "/api/conjunction") {
@@ -1351,11 +1363,15 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
   }
 
   if (url.pathname === "/api/share") {
+    if (isHead) {
+      const getReq = new Request(request.url, { method: "GET", headers: request.headers });
+      return finalize(handleShareEndpoint(getReq, url, env, ctx));
+    }
     return handleShareEndpoint(request, url, env, ctx);
   }
 
-  if (url.pathname === "/api/og" && request.method === "GET") {
-    return handleOgCardEndpoint(request, url);
+  if (url.pathname === "/api/og" && isRead) {
+    return finalize(handleOgCardEndpoint(request, url));
   }
 
   if (url.pathname === "/api/calculate") {
