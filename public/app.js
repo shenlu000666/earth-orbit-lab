@@ -392,33 +392,37 @@ const els = {
   perturbationHohmannList: document.getElementById("perturbationHohmannList")
 };
 
-// High-DPI Canvas Sizing Cache
+// High-DPI Canvas Sizing Cache (populated by ResizeObserver -> 0 per-frame getBoundingClientRect reflows!)
 const canvasMetrics = new WeakMap();
 
 function prepareHiDPICanvas(canvas, fallbackAspect = 720 / 440) {
   let meta = canvasMetrics.get(canvas);
   if (!meta) {
-    meta = { cssW: 720, cssH: 440, dpr: 1 };
+    meta = { cssW: 0, cssH: 0, dpr: 1, ctx: null };
     canvasMetrics.set(canvas, meta);
   }
-  const rect = canvas.getBoundingClientRect();
-  const cssW = Math.max(120, Math.round(rect.width || 680));
-  const cssH = Math.max(120, Math.round(rect.height || cssW / fallbackAspect));
+  if (!meta.cssW || !meta.cssH) {
+    const rect = canvas.getBoundingClientRect();
+    meta.cssW = Math.max(120, Math.round(rect.width || 680));
+    meta.cssH = Math.max(120, Math.round(rect.height || meta.cssW / fallbackAspect));
+  }
+  const cssW = meta.cssW;
+  const cssH = meta.cssH;
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const targetW = Math.round(cssW * dpr);
   const targetH = Math.round(cssH * dpr);
 
-  if (canvas.width !== targetW || canvas.height !== targetH) {
+  if (canvas.width !== targetW || canvas.height !== targetH || meta.dpr !== dpr) {
     canvas.width = targetW;
     canvas.height = targetH;
+    meta.dpr = dpr;
   }
-  meta.cssW = cssW;
-  meta.cssH = cssH;
-  meta.dpr = dpr;
 
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, W: cssW, H: cssH, dpr };
+  if (!meta.ctx) {
+    meta.ctx = canvas.getContext("2d");
+  }
+  meta.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx: meta.ctx, W: cssW, H: cssH, dpr };
 }
 
 const groundTrackRenderer = createGroundTrackRenderer(prepareHiDPICanvas);
@@ -431,6 +435,7 @@ const dirty = {
   map2d: true,
   profile: true,
   skyplot: true,
+  lastMapAnimMs: 0,
   lastChartAnimMs: 0
 };
 
@@ -569,6 +574,7 @@ function syncCardVisibilityUI({ animateCardId = null, autoOpenAnalysis = false }
   renderCardCenterUI();
 
   markDirty({ all: true });
+  if (state.orbitResult) updateTelemetryUI(state.orbitResult);
   requestAnimationFrame(() => {
     renderActive3DView();
     if (state.visibleCards.map2d) drawGroundTrackMap();
@@ -706,41 +712,56 @@ function setupImmersivePointerGlow() {
   let pendingTarget = null;
   let rafId = 0;
   let lastLitPanel = null;
+  let lastLitPanelRect = null;
   let lastLitSub = null;
+  let lastLitSubRect = null;
+
+  const invalidateGlowRects = () => {
+    lastLitPanelRect = null;
+    lastLitSubRect = null;
+  };
+  window.addEventListener("resize", invalidateGlowRects, { passive: true });
+  document.addEventListener("scroll", invalidateGlowRects, { passive: true, capture: true });
 
   const commitGlow = () => {
     rafId = 0;
     if (state.fxMode !== "liquid" || !pendingTarget) return;
     const panel = pendingTarget.closest?.(".panel");
     if (panel) {
-      const pr = panel.getBoundingClientRect();
-      panel.style.setProperty("--mx", `${Math.round(pendingX - pr.left)}px`);
-      panel.style.setProperty("--my", `${Math.round(pendingY - pr.top)}px`);
-      if (lastLitPanel && lastLitPanel !== panel) {
-        lastLitPanel.style.setProperty("--mx", "-600px");
-        lastLitPanel.style.setProperty("--my", "-600px");
+      if (panel !== lastLitPanel || !lastLitPanelRect) {
+        if (lastLitPanel && lastLitPanel !== panel) {
+          lastLitPanel.style.setProperty("--mx", "-600px");
+          lastLitPanel.style.setProperty("--my", "-600px");
+        }
+        lastLitPanel = panel;
+        lastLitPanelRect = panel.getBoundingClientRect();
       }
-      lastLitPanel = panel;
+      panel.style.setProperty("--mx", `${Math.round(pendingX - lastLitPanelRect.left)}px`);
+      panel.style.setProperty("--my", `${Math.round(pendingY - lastLitPanelRect.top)}px`);
     } else if (lastLitPanel) {
       lastLitPanel.style.setProperty("--mx", "-600px");
       lastLitPanel.style.setProperty("--my", "-600px");
       lastLitPanel = null;
+      lastLitPanelRect = null;
     }
 
     const sub = pendingTarget.closest?.(".kpi-card, .preset-btn");
     if (sub) {
-      const sr = sub.getBoundingClientRect();
-      sub.style.setProperty("--mx", `${Math.round(pendingX - sr.left)}px`);
-      sub.style.setProperty("--my", `${Math.round(pendingY - sr.top)}px`);
-      if (lastLitSub && lastLitSub !== sub) {
-        lastLitSub.style.setProperty("--mx", "-400px");
-        lastLitSub.style.setProperty("--my", "-400px");
+      if (sub !== lastLitSub || !lastLitSubRect) {
+        if (lastLitSub && lastLitSub !== sub) {
+          lastLitSub.style.setProperty("--mx", "-400px");
+          lastLitSub.style.setProperty("--my", "-400px");
+        }
+        lastLitSub = sub;
+        lastLitSubRect = sub.getBoundingClientRect();
       }
-      lastLitSub = sub;
+      sub.style.setProperty("--mx", `${Math.round(pendingX - lastLitSubRect.left)}px`);
+      sub.style.setProperty("--my", `${Math.round(pendingY - lastLitSubRect.top)}px`);
     } else if (lastLitSub) {
       lastLitSub.style.setProperty("--mx", "-400px");
       lastLitSub.style.setProperty("--my", "-400px");
       lastLitSub = null;
+      lastLitSubRect = null;
     }
   };
 
@@ -798,6 +819,12 @@ function setWorkbenchTab(tabId) {
     btn.setAttribute("aria-selected", String(active));
     pane.classList.toggle("hidden", !active);
   }
+  if (tabId === "orbit") {
+    if (document.activeElement !== els.trueAnomaly) els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
+    els.trueAnomalyRange.value = state.trueAnomalyDeg;
+  } else if (state.orbitResult) {
+    updateTelemetryUI(state.orbitResult);
+  }
 }
 
 function applyCameraFrameUI(frame) {
@@ -837,12 +864,30 @@ function setRenderEngineUI(engine) {
 
 function setupCanvasObservers() {
   if (typeof ResizeObserver === "function") {
-    const ro = new ResizeObserver(() => {
+    const ro = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        if (w > 0 && h > 0) {
+          if (entry.target === els.orbitWebglCanvas) {
+            webglCtrl?.setViewportSize?.(w, h);
+          } else {
+            let meta = canvasMetrics.get(entry.target);
+            if (!meta) {
+              meta = { cssW: w, cssH: h, dpr: 1, ctx: null };
+              canvasMetrics.set(entry.target, meta);
+            } else {
+              meta.cssW = w;
+              meta.cssH = h;
+            }
+          }
+        }
+      }
       markDirty({ all: true });
       renderActive3DView();
-      drawGroundTrackMap();
-      drawOrbitProfileChart();
-      drawSkyplotView();
+      if (state.visibleCards.map2d && !state.collapsedCards.map2d) drawGroundTrackMap();
+      if (state.visibleCards.profile && !state.collapsedCards.profile) drawOrbitProfileChart();
+      if (state.visibleCards.passRadar && !state.collapsedCards.passRadar) drawSkyplotView();
     });
     ro.observe(els.orbitWebglCanvas);
     ro.observe(els.orbit3dCanvas);
@@ -1950,6 +1995,11 @@ function setupControls() {
     document.body.classList.toggle("left-collapsed", state.leftDrawerCollapsed);
     els.toggleLeftDrawerBtn.setAttribute("aria-expanded", String(!state.leftDrawerCollapsed));
     if (els.leftDrawerChevron) els.leftDrawerChevron.textContent = state.leftDrawerCollapsed ? "›" : "‹";
+    if (!state.leftDrawerCollapsed && state.orbitResult) {
+      if (document.activeElement !== els.trueAnomaly) els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
+      els.trueAnomalyRange.value = state.trueAnomalyDeg;
+      updateTelemetryUI(state.orbitResult);
+    }
     markDirty({ all: true });
   });
 
@@ -1986,6 +2036,7 @@ function setupControls() {
       els.analysisDrawerLabel.textContent = state.analysisDrawerOpen ? "▼ 收起分析舱" : "▲ 展开分析舱";
     }
     if (state.analysisDrawerOpen) {
+      if (state.orbitResult) updateTelemetryUI(state.orbitResult);
       markDirty({ profile: true, skyplot: true });
       requestAnimationFrame(() => {
         drawOrbitProfileChart();
@@ -2615,6 +2666,7 @@ function setupControls() {
 
   const togglePlay = () => {
     state.playing = !state.playing;
+    document.body.classList.toggle("sim-paused", !state.playing);
     if (els.playPauseLabel) els.playPauseLabel.textContent = state.playing ? "暂停" : "演化";
     if (els.playPauseIcon) {
       els.playPauseIcon.innerHTML = `<use href="${state.playing ? "#i-pause" : "#i-play"}"></use>`;
@@ -3526,60 +3578,67 @@ function updateTelemetryUI(res) {
   );
 
   const effWarp = getEffectiveTimeWarp();
-  setTextIfChanged(
-    els.hud3dOverlay,
-    `${formatSignedOffset(state.simElapsedSec)} · ${Math.round(effWarp)}× · ${state.shadowInfo.label}`
-  );
-  setTextIfChanged(els.timelineOffsetReadout, formatSignedOffset(state.simElapsedSec));
-  if (els.timelineScrubber && !state.scrubbingTimeline && kin.periodSec > 0) {
-    const frac = Math.max(-1, Math.min(3, state.simElapsedSec / kin.periodSec));
-    els.timelineScrubber.value = String(frac);
+  if (state.visibleCards.camera) {
+    setTextIfChanged(
+      els.hud3dOverlay,
+      `${formatSignedOffset(state.simElapsedSec)} · ${Math.round(effWarp)}× · ${state.shadowInfo.label}`
+    );
   }
-  syncEpochPickerInput();
-
-  setKpiSplit(els.kpiPeriod, fmt(kin.periodMin, 2), "min");
-  setTextIfChanged(
-    els.kpiPeriodSub,
-    `${formatDuration(kin.periodSec)} · ${fmt(kin.revsPerSolarDay, 2)} rev/d`
-  );
-
-  setKpiSplit(els.kpiSpeed, fmt(inst.speedKmS, 3), "km/s");
-  setTextIfChanged(
-    els.kpiSpeedSub,
-    `Vp ${fmt(kin.vPerigeeKmS, 2)} · Va ${fmt(kin.vApogeeKmS, 2)}`
-  );
-
-  setKpiSplit(els.kpiAlt, fmt(sub.altKm, 1), "km");
-  setTextIfChanged(els.kpiAltSub, `${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
-
-  setKpiSplit(els.kpiAe, fmt(el.semiMajorAxisKm, 1), "km");
-  setTextIfChanged(els.kpiAeSub, `e = ${fmt(el.eccentricity, 5)}`);
+  if (state.visibleCards.timeline && !state.collapsedCards.timeline) {
+    setTextIfChanged(els.timelineOffsetReadout, formatSignedOffset(state.simElapsedSec));
+    if (els.timelineScrubber && !state.scrubbingTimeline && kin.periodSec > 0) {
+      const frac = Math.max(-1, Math.min(3, state.simElapsedSec / kin.periodSec));
+      els.timelineScrubber.value = String(frac);
+    }
+    syncEpochPickerInput();
+  }
 
   const raanSign = pert.nodalPrecessionDegPerDay >= 0 ? "+" : "";
-  setKpiSplit(els.kpiRaanDot, `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 4)}`, "°/d");
-  setTextIfChanged(
-    els.kpiRaanDotSub,
-    pert.isSunSync
-      ? "SSO 太阳同步 (+0.9856°/d)"
-      : `ω̇ = ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`
-  );
-
   const effFootRad = computeElevationFootprintAngle(inst.radiusKm, state.minElevationDeg);
   const effSwathKm = EARTH.R_EQ * effFootRad;
-  setKpiSplit(els.kpiSwath, fmt(effSwathKm, 0), "km");
-  setTextIfChanged(
-    els.kpiSwathSub,
-    `El ≥ ${Math.round(state.minElevationDeg)}° · MAX ${fmt(inst.swathRadiusKm, 0)} km`
-  );
 
-  // Update SpaceX Dual SVG Arc Gauges & Phase / Propellant Micro-Bars
-  if (els.speedArcBar) {
-    const vNorm = Math.max(0.06, Math.min(1, inst.speedKmS / 10.8));
-    els.speedArcBar.setAttribute("stroke-dasharray", `${(vNorm * 104).toFixed(1)} 140`);
-  }
-  if (els.altArcBar) {
-    const altNorm = Math.max(0.06, Math.min(1, Math.log10(Math.max(100, sub.altKm) / 80) / Math.log10(45000 / 80)));
-    els.altArcBar.setAttribute("stroke-dasharray", `${(altNorm * 104).toFixed(1)} 140`);
+  if (state.visibleCards.kpi && !state.collapsedCards.kpi) {
+    setKpiSplit(els.kpiPeriod, fmt(kin.periodMin, 2), "min");
+    setTextIfChanged(
+      els.kpiPeriodSub,
+      `${formatDuration(kin.periodSec)} · ${fmt(kin.revsPerSolarDay, 2)} rev/d`
+    );
+
+    setKpiSplit(els.kpiSpeed, fmt(inst.speedKmS, 3), "km/s");
+    setTextIfChanged(
+      els.kpiSpeedSub,
+      `Vp ${fmt(kin.vPerigeeKmS, 2)} · Va ${fmt(kin.vApogeeKmS, 2)}`
+    );
+
+    setKpiSplit(els.kpiAlt, fmt(sub.altKm, 1), "km");
+    setTextIfChanged(els.kpiAltSub, `${fmt(el.perigeeAltKm, 0)} × ${fmt(el.apogeeAltKm, 0)} km`);
+
+    setKpiSplit(els.kpiAe, fmt(el.semiMajorAxisKm, 1), "km");
+    setTextIfChanged(els.kpiAeSub, `e = ${fmt(el.eccentricity, 5)}`);
+
+    setKpiSplit(els.kpiRaanDot, `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 4)}`, "°/d");
+    setTextIfChanged(
+      els.kpiRaanDotSub,
+      pert.isSunSync
+        ? "SSO 太阳同步 (+0.9856°/d)"
+        : `ω̇ = ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`
+    );
+
+    setKpiSplit(els.kpiSwath, fmt(effSwathKm, 0), "km");
+    setTextIfChanged(
+      els.kpiSwathSub,
+      `El ≥ ${Math.round(state.minElevationDeg)}° · MAX ${fmt(inst.swathRadiusKm, 0)} km`
+    );
+
+    // Update SpaceX Dual SVG Arc Gauges
+    if (els.speedArcBar) {
+      const vNorm = Math.max(0.06, Math.min(1, inst.speedKmS / 10.8));
+      els.speedArcBar.setAttribute("stroke-dasharray", `${(vNorm * 104).toFixed(1)} 140`);
+    }
+    if (els.altArcBar) {
+      const altNorm = Math.max(0.06, Math.min(1, Math.log10(Math.max(100, sub.altKm) / 80) / Math.log10(45000 / 80)));
+      els.altArcBar.setAttribute("stroke-dasharray", `${(altNorm * 104).toFixed(1)} 140`);
+    }
   }
   if (els.propellantTankFill && els.propellantTankLabel) {
     const pmfPct = Math.max(0, Math.min(99.9, hohmann.propellantMassFraction * 100));
@@ -3726,52 +3785,65 @@ function updateTelemetryUI(res) {
     ? "≈ 0 m/d (超高轨无阻力)"
     : `-${fmt(drag.decayMetersPerDay, 2)} m/d (年维持 ${fmt(drag.stationkeepingMpsPerYear, 2)} m/s)`;
 
-  renderKV(els.dragSummaryList, [
-    ["近地点大气密度 ρ(h_p)", drag.densityPerigeeKgM3 > 0 ? `${drag.densityPerigeeKgM3.toExponential(2)} kg/m³` : "< 10⁻¹⁶ kg/m³"],
-    ["半长轴自然衰减率 da/dt", decayText],
-    ["无控自然在轨寿命预估", drag.lifetimeLabel]
-  ]);
-
-  renderKV(els.dynamicsList, [
-    ["近地点半径 r_p / 远地点 r_a", `${fmt(el.perigeeRadiusKm, 1)} / ${fmt(el.apogeeRadiusKm, 1)} km`],
-    ["半通径 p = a(1−e²)", `${fmt(el.semiLatusRectumKm, 2)} km`],
-    ["平均角速度 n / 比机械能 ε", `${fmt(kin.meanMotionRadPerSec * 1000, 3)} mrad/s / ${fmt(kin.specificEnergyKm2S2, 2)} km²/s²`],
-    ["比角动量 h / 近地点逃逸速度", `${fmt(kin.specificAngularMomentumKm2S, 0)} km²/s / ${fmt(kin.vEscapeAtPerigeeKmS, 2)} km/s`],
-    ["当前周期真实本影食时长", `${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈 (${state.shadowInfo.label})`],
-    ["低轨大气衰减率 (Bc=110)", decayText],
-    ["自然轨道寿命预估", drag.lifetimeLabel]
-  ]);
-
-  renderKV(els.stateVectorList, [
-    ["位置矢量 r_ECI [X, Y, Z]", `[${fmt(inst.rEciKm[0], 1)}, ${fmt(inst.rEciKm[1], 1)}, ${fmt(inst.rEciKm[2], 1)}] km`],
-    ["速度矢量 v_ECI [Vx, Vy, Vz]", `[${fmt(inst.vEciKmS[0], 3)}, ${fmt(inst.vEciKmS[1], 3)}, ${fmt(inst.vEciKmS[2], 3)}] km/s`],
-    ["地心距 |r| / 航迹角 γ", `${fmt(inst.radiusKm, 2)} km / ${fmt(inst.flightPathAngleDeg, 2)}°`],
-    ["WGS-84 大地纬度 / 经度", `${fmt(sub.latDeg, 3)}°, ${fmt(sub.lonDeg, 3)}°`],
-    ["地心球面纬度 (扁率偏差)", `${fmt(sub.geocentricLatDeg, 3)}° (Δ=${fmt(sub.latDeg - sub.geocentricLatDeg, 3)}°)`],
-    ["WGS-84 椭球高度 / 球面高", `${fmt(sub.altKm, 2)} km / ${fmt(sub.sphericalAltKm, 2)} km`],
-    ["太阳直射点 (Subsolar)", `${fmt(state.sunInfo.subsolarLatDeg, 2)}°, ${fmt(state.sunInfo.subsolarLonDeg, 2)}°`]
-  ]);
-
-  if (hohmann.isLowThrust) {
-    renderKV(els.perturbationHohmannList, [
-      ["J₂ 升交点 / 近地点进动", `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 3)} / ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`],
-      ["机动体制 (电推进小推力)", `Edelbaum 连续螺旋升轨 (Isp=${Math.round(hohmann.ispSec)}s)`],
-      ["目标圆轨高度 / 倾角修正 Δi", `${fmt(hohmann.targetAltKm, 0)} km / Δi = ${fmt(hohmann.planeChangeDeg, 2)}°`],
-      ["Edelbaum 螺旋总 Δv", `${fmt(hohmann.edelbaumDvKmS, 3)} km/s (脉冲霍曼 ${fmt(hohmann.dvTotalKmS, 3)})`],
-      [`电推工质消耗 (m₀=${Math.round(hohmann.spacecraftMassKg)}kg)`, `${fmt(hohmann.propellantMassFraction * 100, 1)}% (${fmt(hohmann.propellantMassKg, 1)} kg)`],
-      [`连续推力耗时 (F=${Math.round(hohmann.thrustMN)}mN)`, `${fmt(hohmann.spiralTransferDays, 1)} 天 (${fmt(hohmann.spiralTransferDays * 24, 0)} h)`],
-      ["同目标化学双脉冲耗时对比", `${fmt(hohmann.transferTimeHours, 2)} h`]
+  const consoleVisible = state.visibleCards.console && (state.layoutMode === "split" || !state.leftDrawerCollapsed);
+  if (consoleVisible && state.workbenchTab === "maneuver") {
+    renderKV(els.dragSummaryList, [
+      ["近地点大气密度 ρ(h_p)", drag.densityPerigeeKgM3 > 0 ? `${drag.densityPerigeeKgM3.toExponential(2)} kg/m³` : "< 10⁻¹⁶ kg/m³"],
+      ["半长轴自然衰减率 da/dt", decayText],
+      ["无控自然在轨寿命预估", drag.lifetimeLabel]
     ]);
-  } else {
-    renderKV(els.perturbationHohmannList, [
-      ["J₂ 升交点 / 近地点进动", `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 3)} / ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`],
-      ["目标圆轨高度 / 倾角修正 Δi", `${fmt(hohmann.targetAltKm, 0)} km / Δi = ${fmt(hohmann.planeChangeDeg, 2)}°`],
-      ["第一次脉冲 Δv₁ (切入转移)", `${fmt(hohmann.dv1KmS * 1000, 1)} m/s (${fmt(hohmann.dv1KmS, 3)} km/s)`],
-      ["第二次联合脉冲 Δv₂ (圆化+调倾角)", `${fmt(hohmann.dv2KmS * 1000, 1)} m/s (${fmt(hohmann.dv2KmS, 3)} km/s)`],
-      ["总脉冲 Δv_total (共面对比)", `${fmt(hohmann.dvTotalKmS, 3)} km/s (共面 ${fmt(hohmann.dvCoplanarKmS, 3)})`],
-      [`推进剂质量占比 (Isp=${Math.round(hohmann.ispSec)}s)`, `${fmt(hohmann.propellantMassFraction * 100, 1)}% (${fmt(hohmann.propellantKgPerTon, 0)} kg/吨)`],
-      ["半椭圆转移耗时 t_H", `${fmt(hohmann.transferTimeHours, 2)} h (${fmt(hohmann.transferTimeMin, 1)} min)`]
+  }
+
+  // Skip string assembly & DOM updates for deep analysis cards when the HUD analysis drawer is closed or card is hidden!
+  const analysisOpen = state.layoutMode === "split" || Boolean(state.analysisDrawerOpen);
+  if (!analysisOpen) return;
+
+  if (state.visibleCards.dynamics && !state.collapsedCards.dynamics) {
+    renderKV(els.dynamicsList, [
+      ["近地点半径 r_p / 远地点 r_a", `${fmt(el.perigeeRadiusKm, 1)} / ${fmt(el.apogeeRadiusKm, 1)} km`],
+      ["半通径 p = a(1−e²)", `${fmt(el.semiLatusRectumKm, 2)} km`],
+      ["平均角速度 n / 比机械能 ε", `${fmt(kin.meanMotionRadPerSec * 1000, 3)} mrad/s / ${fmt(kin.specificEnergyKm2S2, 2)} km²/s²`],
+      ["比角动量 h / 近地点逃逸速度", `${fmt(kin.specificAngularMomentumKm2S, 0)} km²/s / ${fmt(kin.vEscapeAtPerigeeKmS, 2)} km/s`],
+      ["当前周期真实本影食时长", `${fmt(state.orbitProfile.exactEclipseMin, 1)} min/圈 (${state.shadowInfo.label})`],
+      ["低轨大气衰减率 (Bc=110)", decayText],
+      ["自然轨道寿命预估", drag.lifetimeLabel]
     ]);
+  }
+
+  if (state.visibleCards.stateVec && !state.collapsedCards.stateVec) {
+    renderKV(els.stateVectorList, [
+      ["位置矢量 r_ECI [X, Y, Z]", `[${fmt(inst.rEciKm[0], 1)}, ${fmt(inst.rEciKm[1], 1)}, ${fmt(inst.rEciKm[2], 1)}] km`],
+      ["速度矢量 v_ECI [Vx, Vy, Vz]", `[${fmt(inst.vEciKmS[0], 3)}, ${fmt(inst.vEciKmS[1], 3)}, ${fmt(inst.vEciKmS[2], 3)}] km/s`],
+      ["地心距 |r| / 航迹角 γ", `${fmt(inst.radiusKm, 2)} km / ${fmt(inst.flightPathAngleDeg, 2)}°`],
+      ["WGS-84 大地纬度 / 经度", `${fmt(sub.latDeg, 3)}°, ${fmt(sub.lonDeg, 3)}°`],
+      ["地心球面纬度 (扁率偏差)", `${fmt(sub.geocentricLatDeg, 3)}° (Δ=${fmt(sub.latDeg - sub.geocentricLatDeg, 3)}°)`],
+      ["WGS-84 椭球高度 / 球面高", `${fmt(sub.altKm, 2)} km / ${fmt(sub.sphericalAltKm, 2)} km`],
+      ["太阳直射点 (Subsolar)", `${fmt(state.sunInfo.subsolarLatDeg, 2)}°, ${fmt(state.sunInfo.subsolarLonDeg, 2)}°`]
+    ]);
+  }
+
+  if (state.visibleCards.maneuver && !state.collapsedCards.maneuver) {
+    if (hohmann.isLowThrust) {
+      renderKV(els.perturbationHohmannList, [
+        ["J₂ 升交点 / 近地点进动", `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 3)} / ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`],
+        ["机动体制 (电推进小推力)", `Edelbaum 连续螺旋升轨 (Isp=${Math.round(hohmann.ispSec)}s)`],
+        ["目标圆轨高度 / 倾角修正 Δi", `${fmt(hohmann.targetAltKm, 0)} km / Δi = ${fmt(hohmann.planeChangeDeg, 2)}°`],
+        ["Edelbaum 螺旋总 Δv", `${fmt(hohmann.edelbaumDvKmS, 3)} km/s (脉冲霍曼 ${fmt(hohmann.dvTotalKmS, 3)})`],
+        [`电推工质消耗 (m₀=${Math.round(hohmann.spacecraftMassKg)}kg)`, `${fmt(hohmann.propellantMassFraction * 100, 1)}% (${fmt(hohmann.propellantMassKg, 1)} kg)`],
+        [`连续推力耗时 (F=${Math.round(hohmann.thrustMN)}mN)`, `${fmt(hohmann.spiralTransferDays, 1)} 天 (${fmt(hohmann.spiralTransferDays * 24, 0)} h)`],
+        ["同目标化学双脉冲耗时对比", `${fmt(hohmann.transferTimeHours, 2)} h`]
+      ]);
+    } else {
+      renderKV(els.perturbationHohmannList, [
+        ["J₂ 升交点 / 近地点进动", `${raanSign}${fmt(pert.nodalPrecessionDegPerDay, 3)} / ${fmt(pert.apsidalRotationDegPerDay, 3)} °/d`],
+        ["目标圆轨高度 / 倾角修正 Δi", `${fmt(hohmann.targetAltKm, 0)} km / Δi = ${fmt(hohmann.planeChangeDeg, 2)}°`],
+        ["第一次脉冲 Δv₁ (切入转移)", `${fmt(hohmann.dv1KmS * 1000, 1)} m/s (${fmt(hohmann.dv1KmS, 3)} km/s)`],
+        ["第二次联合脉冲 Δv₂ (圆化+调倾角)", `${fmt(hohmann.dv2KmS * 1000, 1)} m/s (${fmt(hohmann.dv2KmS, 3)} km/s)`],
+        ["总脉冲 Δv_total (共面对比)", `${fmt(hohmann.dvTotalKmS, 3)} km/s (共面 ${fmt(hohmann.dvCoplanarKmS, 3)})`],
+        [`推进剂质量占比 (Isp=${Math.round(hohmann.ispSec)}s)`, `${fmt(hohmann.propellantMassFraction * 100, 1)}% (${fmt(hohmann.propellantKgPerTon, 0)} kg/吨)`],
+        ["半椭圆转移耗时 t_H", `${fmt(hohmann.transferTimeHours, 2)} h (${fmt(hohmann.transferTimeMin, 1)} min)`]
+      ]);
+    }
   }
 }
 
@@ -4066,11 +4138,6 @@ function animate(nowMs) {
       state.argPerigeeDeg = (state.argPerigeeDeg + (apsidalRotationDegPerDay / EARTH.SOLAR_DAY) * dtSim + 360) % 360;
     }
 
-    if (document.activeElement !== els.trueAnomaly) {
-      els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
-    }
-    els.trueAnomalyRange.value = state.trueAnomalyDeg;
-
     const res = calculateOrbit({
       mode: state.mode,
       perigeeAltKm: state.perigeeAltKm,
@@ -4104,13 +4171,26 @@ function animate(nowMs) {
       state.lastTrackRefreshMs = nowMs;
     }
 
-    if (nowMs - state.lastTelemetryUiMs > 80) {
+    if (nowMs - state.lastTelemetryUiMs > 85) {
+      const orbitTabVisible =
+        state.visibleCards.console &&
+        (state.layoutMode === "split" || !state.leftDrawerCollapsed) &&
+        state.workbenchTab === "orbit";
+      if (orbitTabVisible) {
+        if (document.activeElement !== els.trueAnomaly) {
+          els.trueAnomaly.value = fmt(state.trueAnomalyDeg, 1);
+        }
+        els.trueAnomalyRange.value = state.trueAnomalyDeg;
+      }
       updateTelemetryUI(res);
       state.lastTelemetryUiMs = nowMs;
     }
 
     dirty.view3d = true;
-    dirty.map2d = true;
+    if (nowMs - dirty.lastMapAnimMs > 38) {
+      dirty.map2d = true;
+      dirty.lastMapAnimMs = nowMs;
+    }
     if (nowMs - dirty.lastChartAnimMs > 150) {
       dirty.profile = true;
       if (state.stationEnabled) dirty.skyplot = true;

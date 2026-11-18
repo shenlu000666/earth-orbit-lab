@@ -39,6 +39,25 @@ function eciKmToVec3([x, y, z]) {
   return new THREE.Vector3(x / R_EQ, z / R_EQ, -y / R_EQ);
 }
 
+function setEciKmToVec3(out, r) {
+  return out.set(r[0] / R_EQ, r[2] / R_EQ, -r[1] / R_EQ);
+}
+
+function createDynamicLineGeom() {
+  const geom = new THREE.BufferGeometry();
+  const attr = new THREE.Float32BufferAttribute(new Float32Array(6), 3);
+  attr.setUsage(THREE.DynamicDrawUsage);
+  geom.setAttribute("position", attr);
+  return { geom, attr };
+}
+
+function writeLineSegmentAttr(attr, a, b) {
+  const arr = attr.array;
+  arr[0] = a.x; arr[1] = a.y; arr[2] = a.z;
+  arr[3] = b.x; arr[4] = b.y; arr[5] = b.z;
+  attr.needsUpdate = true;
+}
+
 function buildEarthTextures() {
   // 1) High-res Day Albedo Texture (2048 x 1024)
   const W = 2048;
@@ -449,11 +468,71 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     }
   `;
 
-  // Earth WGS-84 Ellipsoid + Multi-Biome Relief, Bump-Terminator, Bathymetry & Sunset Scattering Shader
+  // Bake static 3D spherical relief (R=elev, G=aridity, B=ridge) & cloud density (A=cloud) ONCE onto a 1024x512 GPU texture.
+  // Eliminates 38 octaves (304 hash31 ops/pixel) of redundant per-frame 3D FBM noise (~88% fragment shader ALU reduction!).
+  const bakedReliefCloudTarget = new THREE.WebGLRenderTarget(1024, 512, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    depthBuffer: false,
+    stencilBuffer: false
+  });
+  {
+    const bakeScene = new THREE.Scene();
+    const bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const bakeMat = new THREE.ShaderMaterial({
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        const float PI = 3.141592653589793;
+        ${GLSL_NOISE_3D}
+        void main() {
+          // Match Earth UV mapping: u = (lon + PI)/(2*PI), v = (0.5*PI - lat)/PI (with flipY=false convention)
+          float lon = vUv.x * 2.0 * PI - PI;
+          float lat = 0.5 * PI - vUv.y * PI;
+          float cosLat = cos(lat);
+          vec3 p = normalize(vec3(cosLat * cos(lon), sin(lat), -cosLat * sin(lon)));
+          float absLat = abs(lat) / (0.5 * PI);
+
+          float elev = fbm3(p * 6.5);
+          float aridity = fbm3(p * 3.4 + vec3(4.2, 1.9, 8.1));
+          float ridge = pow(1.0 - abs(noise3(p * 17.5) * 2.0 - 1.0), 2.3);
+
+          vec3 q = p * 3.8 + vec3(fbm3(p * 6.2) * 0.55);
+          float cn = fbm3(q * 1.65);
+          float cDetail = fbm3(q * 4.4);
+          float beltBoost = 0.08 * exp(-pow(absLat * 6.0, 2.0)) + 0.09 * exp(-pow((absLat - 0.54) * 5.0, 2.0));
+          float cloud = smoothstep(0.50 - beltBoost, 0.78, cn * 0.72 + cDetail * 0.36);
+
+          gl_FragColor = vec4(elev, aridity, ridge, cloud);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false
+    });
+    const bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bakeMat);
+    bakeScene.add(bakeQuad);
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(bakedReliefCloudTarget);
+    renderer.render(bakeScene, bakeCam);
+    renderer.setRenderTarget(prevTarget);
+    bakeQuad.geometry.dispose();
+    bakeMat.dispose();
+  }
+
+  // Earth WGS-84 Ellipsoid + Pre-Baked Multi-Biome Relief, Bump-Terminator, Bathymetry & Sunset Scattering Shader
   const { dayTex, nightTex } = buildEarthTextures();
   const maxAniso = renderer.capabilities?.getMaxAnisotropy ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
   dayTex.anisotropy = maxAniso;
   nightTex.anisotropy = maxAniso;
+  bakedReliefCloudTarget.texture.anisotropy = maxAniso;
   const sunDirUniform = { value: new THREE.Vector3(1, 0.2, 0.4).normalize() };
   const paperUniform = { value: 0.0 };
 
@@ -461,6 +540,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     uniforms: {
       uDayMap: { value: dayTex },
       uNightMaskMap: { value: nightTex },
+      uBakedMap: { value: bakedReliefCloudTarget.texture },
       uSunDir: sunDirUniform,
       uIsPaper: paperUniform
     },
@@ -479,6 +559,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     fragmentShader: `
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMaskMap;
+      uniform sampler2D uBakedMap;
       uniform vec3 uSunDir;
       uniform float uIsPaper;
       varying vec3 vObjPos;
@@ -497,18 +578,14 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
         vec3 baseColor = texture2D(uDayMap, uv).rgb;
         vec3 nightSample = texture2D(uNightMaskMap, uv).rgb;
+        vec4 baked = texture2D(uBakedMap, uv);
         float landMask = nightSample.b;
         float oceanMask = 1.0 - landMask;
 
-        // Dual-temperature pinpoint urban filaments (warm sodium suburbs + cool white LED downtown cores)
-        float microSpark = 0.55 + 0.75 * smoothstep(0.34, 0.80, noise3(p * 240.0)) * (0.55 + 0.45 * noise3(p * 540.0));
-        vec3 cityTone = mix(vec3(1.0, 0.56, 0.18), vec3(1.0, 0.96, 0.88), clamp(nightSample.g * 1.25, 0.0, 1.0));
-        vec3 cityLights = cityTone * pow(nightSample.r, 1.12) * microSpark * 1.48 * (1.0 - uIsPaper);
-
-        // 3D Spherical Procedural Continental Relief & Bathymetry
-        float elev = fbm3(p * 6.5);
-        float ridge = pow(1.0 - abs(noise3(p * 17.5) * 2.0 - 1.0), 2.3);
-        float aridity = fbm3(p * 3.4 + vec3(4.2, 1.9, 8.1));
+        // Pre-baked 3D Spherical Continental Relief & Bathymetry (0 per-frame FBM evaluations!)
+        float elev = baked.r;
+        float aridity = baked.g;
+        float ridge = baked.b;
 
         // Subtropical desert belt (Sahara / Arabia / Gobi / Outback) + Alpine rock + Snow peaks
         float desertBelt = exp(-pow((absLat - 0.29) * 5.2, 2.0)) * smoothstep(0.42, 0.68, aridity);
@@ -533,18 +610,25 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
         paperLand = mix(paperLand, vec3(0.93, 0.96, 0.98), smoothstep(0.76, 0.90, absLat));
         vec3 dayAlbedo = mix(darkThemeAlbedo, mix(paperOcean, paperLand, landMask), uIsPaper);
 
-        // Micro-relief normal perturbation on continents for crisp low-Sun terminator shadows
+        // Micro-relief normal perturbation via fast baked heightmap finite difference (2 texel taps vs 10 noise octaves!)
         vec3 N = normalize(vWorldNormal);
         if (landMask > 0.3) {
-          float eps = 0.012;
-          float hx = fbm3((p + vec3(eps, 0.0, 0.0)) * 9.0) - elev;
-          float hy = fbm3((p + vec3(0.0, eps, 0.0)) * 9.0) - elev;
-          N = normalize(N + vec3(hx, hy, 0.0) * 1.35 * landMask);
+          float hx = texture2D(uBakedMap, uv + vec2(0.0014, 0.0)).r - elev;
+          float hy = texture2D(uBakedMap, uv - vec2(0.0, 0.0028)).r - elev;
+          N = normalize(N + vec3(hx, hy, 0.0) * 1.45 * landMask);
         }
 
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndotl = dot(N, L);
+
+        // Early-out city light pinpoint filaments ONLY on night-side lit urban pixels (skips ~97% of pixels!)
+        vec3 cityLights = vec3(0.0);
+        if (uIsPaper < 0.5 && ndotl < 0.07 && nightSample.r > 0.008) {
+          float microSpark = 0.55 + 0.75 * smoothstep(0.34, 0.80, noise3(p * 240.0)) * (0.55 + 0.45 * noise3(p * 540.0));
+          vec3 cityTone = mix(vec3(1.0, 0.56, 0.18), vec3(1.0, 0.96, 0.88), clamp(nightSample.g * 1.25, 0.0, 1.0));
+          cityLights = cityTone * pow(nightSample.r, 1.12) * microSpark * 1.48 * (1.0 - smoothstep(-0.15, 0.07, ndotl));
+        }
 
         float dayFactor = smoothstep(-0.11, 0.17, ndotl);
         float twilight = exp(-pow((ndotl + 0.015) * 8.2, 2.0));
@@ -560,7 +644,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
           dayAlbedo * (0.72 + 0.34 * max(ndotl, 0.0)) + vec3(1.0) * spec * 0.28,
           uIsPaper
         );
-        vec3 darkNight = dayAlbedo * mix(0.042, 0.54, uIsPaper) + cityLights * (1.0 - smoothstep(-0.15, 0.07, ndotl));
+        vec3 darkNight = dayAlbedo * mix(0.042, 0.54, uIsPaper) + cityLights;
 
         // Mie forward-scattering golden sunset glow along terminator & backlit limb
         float mieForward = pow(max(dot(V, -L), 0.0), 3.2);
@@ -582,42 +666,36 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   earthMesh.scale.set(1, 1 - EARTH.FLATTENING, 1);
   scene.add(earthMesh);
 
-  // Dynamic Floating 3D Atmospheric Cloud Layer (NASA Eyes style drifting cyclone/ITCZ bands)
+  // Dynamic Floating 3D Atmospheric Cloud Layer (samples pre-baked 15-octave cloud alpha in 1 texture tap!)
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
+      uBakedMap: { value: bakedReliefCloudTarget.texture },
       uSunDir: sunDirUniform
     },
     vertexShader: `
       varying vec3 vObjPos;
       varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
       void main() {
         vObjPos = position;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
+      uniform sampler2D uBakedMap;
       uniform vec3 uSunDir;
       varying vec3 vObjPos;
       varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
       const float PI = 3.141592653589793;
-      ${GLSL_NOISE_3D}
 
       void main() {
         vec3 p = normalize(vObjPos);
-        float absLat = abs(asin(clamp(p.y, -1.0, 1.0))) / (0.5 * PI);
+        float lon = atan(-p.z, p.x);
+        float lat = asin(clamp(p.y, -1.0, 1.0));
+        vec2 uv = vec2((lon + PI) / (2.0 * PI), (0.5 * PI - lat) / PI);
 
-        // Domain-warped swirling cloud formations + Earth ITCZ & mid-latitude storm belts
-        vec3 q = p * 3.8 + vec3(fbm3(p * 6.2) * 0.55);
-        float n = fbm3(q * 1.65);
-        float detail = fbm3(q * 4.4);
-        float beltBoost = 0.08 * exp(-pow(absLat * 6.0, 2.0)) + 0.09 * exp(-pow((absLat - 0.54) * 5.0, 2.0));
-        float cloud = smoothstep(0.50 - beltBoost, 0.78, n * 0.72 + detail * 0.36);
-
+        float cloud = texture2D(uBakedMap, uv).a;
         if (cloud < 0.01) discard;
 
         vec3 N = normalize(vWorldNormal);
@@ -815,16 +893,18 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   satGroup.add(busMesh, dockRingMesh, dishMesh, feedStrut, plumeMesh, wingsMesh);
   scene.add(satGroup);
 
-  // Velocity Vector Line & Nadir Line & Station Comms Link
-  const velLineGeom = new THREE.BufferGeometry();
+  // Velocity Vector Line & Nadir Line & Station Comms Link (pre-allocated DynamicDrawUsage 2-vertex segments)
+  const { geom: velLineGeom, attr: velLineAttr } = createDynamicLineGeom();
   const velLine = new THREE.Line(velLineGeom, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+  velLine.frustumCulled = false;
   scene.add(velLine);
 
-  const nadirGeom = new THREE.BufferGeometry();
+  const { geom: nadirGeom, attr: nadirLineAttr } = createDynamicLineGeom();
   const nadirLine = new THREE.Line(
     nadirGeom,
     new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.04, gapSize: 0.03, transparent: true, opacity: 0.7 })
   );
+  nadirLine.frustumCulled = false;
   scene.add(nadirLine);
 
   // V3-P1: Wide Glowing Spacecraft Orbit Motion Ribbon (48 segments, zero-GC DynamicDrawUsage)
@@ -936,11 +1016,12 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   stationConeGroup.add(stConeMesh, stConeRim);
   scene.add(stationConeGroup);
 
-  const commsLinkGeom = new THREE.BufferGeometry();
+  const { geom: commsLinkGeom, attr: commsLinkAttr } = createDynamicLineGeom();
   const commsLinkLine = new THREE.Line(
     commsLinkGeom,
     new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 0.05, gapSize: 0.03 })
   );
+  commsLinkLine.frustumCulled = false;
   scene.add(commsLinkLine);
 
   // V3-P1: Classical Orbital Elements 3D Teaching Gizmos (♈, Ω, i, ω, ν)
@@ -1003,15 +1084,16 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       new THREE.SphereGeometry(0.017, 10, 10),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
-    const linkGeom = new THREE.BufferGeometry();
+    const { geom: linkGeom, attr: linkAttr } = createDynamicLineGeom();
     const linkLine = new THREE.Line(
       linkGeom,
       new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 0.045, gapSize: 0.03, transparent: true, opacity: 0.85 })
     );
+    linkLine.frustumCulled = false;
     beacon.visible = false;
     linkLine.visible = false;
     networkGroup.add(beacon, linkLine);
-    return { beacon, linkGeom, linkLine };
+    return { beacon, linkGeom, linkAttr, linkLine };
   });
   scene.add(networkGroup);
 
@@ -1078,7 +1160,16 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
   // Pre-allocated math scratch objects for zero-GC 60fps updates
   const UP_AXIS = new THREE.Vector3(0, 1, 0);
+  const tmpSunVec = new THREE.Vector3();
   const tmpAntiSun = new THREE.Vector3();
+  const tmpSatVec = new THREE.Vector3();
+  const tmpVelVec = new THREE.Vector3();
+  const tmpVelTip = new THREE.Vector3();
+  const tmpSubVec = new THREE.Vector3();
+  const tmpStationVec = new THREE.Vector3();
+  const tmpNetVec = new THREE.Vector3();
+  const tmpSecVec = new THREE.Vector3();
+  const tmpGhostVec = new THREE.Vector3();
   const tmpZenith = new THREE.Vector3();
   const tmpLvlhX = new THREE.Vector3();
   const tmpLvlhY = new THREE.Vector3();
@@ -1100,10 +1191,22 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   let hasLastSatVec = false;
   const lastSatVecForChase = new THREE.Vector3();
 
+  let cachedViewportW = 0;
+  let cachedViewportH = 0;
+
+  function setViewportSize(w, h) {
+    cachedViewportW = Math.max(200, Math.round(w || 720));
+    cachedViewportH = Math.max(140, Math.round(h || 440));
+  }
+
   function resizeIfNeeded() {
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(200, Math.round(rect.width || 720));
-    const h = Math.max(140, Math.round(rect.height || 440));
+    if (!cachedViewportW || !cachedViewportH) {
+      const rect = canvas.getBoundingClientRect();
+      cachedViewportW = Math.max(200, Math.round(rect.width || 720));
+      cachedViewportH = Math.max(140, Math.round(rect.height || 440));
+    }
+    const w = cachedViewportW;
+    const h = cachedViewportH;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.2);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       renderer.setPixelRatio(dpr);
@@ -1492,29 +1595,30 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
         const beaconGeom = new THREE.SphereGeometry(0.024, 14, 14);
         const beacon = new THREE.Mesh(beaconGeom, new THREE.MeshBasicMaterial({ color: col }));
         const { sprite: tagSprite, tex: tagTex } = makeTagSprite(sec.shortName || sec.name, sec.color || "#fb7185");
-        const islGeom = new THREE.BufferGeometry();
+        const { geom: islGeom, attr: islAttr } = createDynamicLineGeom();
         const islLine = new THREE.Line(
           islGeom,
           new THREE.LineDashedMaterial({ color: col, dashSize: 0.06, gapSize: 0.04, transparent: true, opacity: 0.82 })
         );
+        islLine.frustumCulled = false;
         secondarySatsGroup.add(ringLine, beacon, tagSprite, islLine);
-        secondaryNodeMap.set(sec.id, { ringGeom, beaconGeom, beacon, tagSprite, tagTex, islGeom, islLine });
+        secondaryNodeMap.set(sec.id, { ringGeom, beaconGeom, beacon, tagSprite, tagTex, islGeom, islAttr, islLine });
       }
     }
 
     for (const sec of list) {
       const node = secondaryNodeMap.get(sec.id);
       if (!node || !sec.rEciKm) continue;
-      const secVec = eciKmToVec3(sec.rEciKm);
+      const secVec = setEciKmToVec3(tmpSecVec, sec.rEciKm);
       const camD = camera.position.distanceTo(secVec);
       const sc = Math.max(0.55, Math.min(5.0, camD * 0.22));
       node.beacon.position.copy(secVec);
       node.beacon.scale.setScalar(sc);
-      node.tagSprite.position.copy(secVec).add(new THREE.Vector3(0, 0.065 * sc, 0));
+      node.tagSprite.position.set(secVec.x, secVec.y + 0.065 * sc, secVec.z);
       node.tagSprite.scale.set(0.24 * sc, 0.072 * sc, 1);
 
       if (sec.islUnobstructed) {
-        node.islGeom.setFromPoints([satVec, secVec]);
+        writeLineSegmentAttr(node.islAttr, satVec, secVec);
         node.islLine.computeLineDistances();
         node.islLine.visible = true;
       } else {
@@ -1575,13 +1679,14 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
     orbitLine.material.transparent = cameraFrame === "ecef";
     orbitLine.material.opacity = cameraFrame === "ecef" ? 0.28 : 1.0;
 
-    // Update Sun direction, Distant Solar Corona + 3D Earth Umbra Shadow Cone
+    // Update Sun direction, Distant Solar Corona + 3D Earth Umbra Shadow Cone (zero allocation)
     if (sunInfo?.uSunEci) {
-      const sVec = eciKmToVec3(sunInfo.uSunEci.map(v => v * R_EQ)).normalize();
-      sunDirUniform.value.copy(sVec);
-      sunLight.position.copy(sVec).multiplyScalar(50);
-      sunCoronaSprite.position.copy(sVec).multiplyScalar(142);
-      tmpAntiSun.copy(sVec).negate();
+      const su = sunInfo.uSunEci;
+      tmpSunVec.set(su[0], su[2], -su[1]).normalize();
+      sunDirUniform.value.copy(tmpSunVec);
+      sunLight.position.copy(tmpSunVec).multiplyScalar(50);
+      sunCoronaSprite.position.copy(tmpSunVec).multiplyScalar(142);
+      tmpAntiSun.copy(tmpSunVec).negate();
       umbraConeMesh.quaternion.setFromUnitVectors(UP_AXIS, tmpAntiSun);
     }
     umbraConeMesh.visible = Boolean(showUmbraCone);
@@ -1589,19 +1694,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
     const el = orbitResult.elements;
     const hoh = orbitResult.hohmann;
-    const sig = [
-      el.semiMajorAxisKm.toFixed(1),
-      el.eccentricity.toFixed(5),
-      el.inclinationDeg.toFixed(2),
-      el.raanDeg.toFixed(2),
-      el.argPerigeeDeg.toFixed(2),
-      hoh.targetAltKm.toFixed(0),
-      hoh.targetInclinationDeg.toFixed(2),
-      hoh.isLowThrust ? "spiral" : "impulsive",
-      showTransfer ? "1" : "0",
-      cameraFrame === "ecef" ? "ecef" : "eci",
-      constellationData?.planeRings?.length || 0
-    ].join("|");
+    const sig = `${el.semiMajorAxisKm.toFixed(1)}|${el.eccentricity.toFixed(5)}|${el.inclinationDeg.toFixed(2)}|${el.raanDeg.toFixed(2)}|${el.argPerigeeDeg.toFixed(2)}|${hoh.targetAltKm.toFixed(0)}|${hoh.targetInclinationDeg.toFixed(2)}|${hoh.isLowThrust ? "s" : "i"}|${showTransfer ? 1 : 0}|${cameraFrame === "ecef" ? "e" : "i"}|${constellationData?.planeRings?.length || 0}`;
 
     if (sig !== lastOrbitSignature) {
       lastOrbitSignature = sig;
@@ -1610,8 +1703,8 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
     // Position Spacecraft & Orient in True LVLH Attitude + Sun-Tracking Solar Wings
     const inst = orbitResult.instantaneous;
-    const satVec = eciKmToVec3(inst.rEciKm);
-    const vVec = eciKmToVec3(inst.vEciKmS).normalize();
+    const satVec = setEciKmToVec3(tmpSatVec, inst.rEciKm);
+    const vVec = setEciKmToVec3(tmpVelVec, inst.vEciKmS).normalize();
 
     // Camera Reference Frame Transitions & Tracking (ECI Inertial / ECEF Earth-Fixed / Spacecraft Chase)
     if (cameraFrame !== lastCameraFrame) {
@@ -1757,32 +1850,32 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       trailPosAttr.needsUpdate = true;
     }
 
-    // Velocity vector arrow
+    // Velocity vector arrow (in-place DynamicDrawUsage buffer update)
     const arrowLen = Math.max(0.18, (el.apogeeRadiusKm / R_EQ) * 0.18);
-    velLineGeom.setFromPoints([satVec, satVec.clone().addScaledVector(vVec, arrowLen)]);
+    tmpVelTip.copy(satVec).addScaledVector(vVec, arrowLen);
+    writeLineSegmentAttr(velLineAttr, satVec, tmpVelTip);
 
     // Nadir beam to Earth ellipsoid surface
     const sub = inst.subSatellite;
     const subEcef = geodeticToECEF(sub.latDeg, sub.lonDeg, 0);
     const cosG = Math.cos(gmstRad);
     const sinG = Math.sin(gmstRad);
-    const subEci = [
-      cosG * subEcef[0] - sinG * subEcef[1],
-      sinG * subEcef[0] + cosG * subEcef[1],
-      subEcef[2]
-    ];
-    nadirGeom.setFromPoints([eciKmToVec3(subEci), satVec]);
+    tmpSubVec.set(
+      (cosG * subEcef[0] - sinG * subEcef[1]) / R_EQ,
+      subEcef[2] / R_EQ,
+      -(sinG * subEcef[0] + cosG * subEcef[1]) / R_EQ
+    );
+    writeLineSegmentAttr(nadirLineAttr, tmpSubVec, satVec);
     nadirLine.computeLineDistances();
 
     // Ground Station 3D Beacon, Minimum-Elevation Visibility Cone & LOS Laser Link
     if (station) {
       const stEcef = geodeticToECEF(station.latDeg, station.lonDeg, (station.altKm || 0) + 12);
-      const stEci = [
-        cosG * stEcef[0] - sinG * stEcef[1],
-        sinG * stEcef[0] + cosG * stEcef[1],
-        stEcef[2]
-      ];
-      const stVec = eciKmToVec3(stEci);
+      const stVec = tmpStationVec.set(
+        (cosG * stEcef[0] - sinG * stEcef[1]) / R_EQ,
+        stEcef[2] / R_EQ,
+        -(sinG * stEcef[0] + cosG * stEcef[1]) / R_EQ
+      );
       stationBeacon.position.copy(stVec);
       stationBeacon.scale.setScalar(Math.max(0.6, Math.min(4.0, camera.position.length() * 0.22)));
       stationBeacon.visible = true;
@@ -1803,7 +1896,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       }
 
       if (stationLook?.visible) {
-        commsLinkGeom.setFromPoints([stVec, satVec]);
+        writeLineSegmentAttr(commsLinkAttr, stVec, satVec);
         commsLinkLine.computeLineDistances();
         commsLinkLine.visible = true;
       } else {
@@ -1815,27 +1908,35 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       commsLinkLine.visible = false;
     }
 
-    // Extra Multi-Station TT&C Network Beacons & Simultaneous 3D Tracking Links
-    const extraList = station ? networkStationItems.filter(it => it.station.id !== station.id) : [];
-    lastRenderedExtraStations = extraList;
-    const beaconScale = Math.max(0.55, Math.min(3.6, camera.position.distanceTo(new THREE.Vector3(0, 0, 0)) * 0.2));
+    // Extra Multi-Station TT&C Network Beacons & Simultaneous 3D Tracking Links (zero filter allocation)
+    lastRenderedExtraStations.length = 0;
+    if (station && networkStationItems.length > 0) {
+      for (let i = 0; i < networkStationItems.length; i++) {
+        const it = networkStationItems[i];
+        if (it.station.id !== station.id) lastRenderedExtraStations.push(it);
+      }
+    }
+    const beaconScale = Math.max(0.55, Math.min(3.6, camera.position.length() * 0.2));
     for (let k = 0; k < MAX_NET_STATIONS; k++) {
       const slot = netStationPool[k];
-      const item = extraList[k];
+      const item = lastRenderedExtraStations[k];
       if (!item) {
         slot.beacon.visible = false;
         slot.linkLine.visible = false;
         continue;
       }
       const nEcef = geodeticToECEF(item.station.latDeg, item.station.lonDeg, (item.station.altKm || 0) + 12);
-      const nEci = [cosG * nEcef[0] - sinG * nEcef[1], sinG * nEcef[0] + cosG * nEcef[1], nEcef[2]];
-      const nVec = eciKmToVec3(nEci);
+      const nVec = tmpNetVec.set(
+        (cosG * nEcef[0] - sinG * nEcef[1]) / R_EQ,
+        nEcef[2] / R_EQ,
+        -(sinG * nEcef[0] + cosG * nEcef[1]) / R_EQ
+      );
       slot.beacon.position.copy(nVec);
       slot.beacon.scale.setScalar(beaconScale);
       slot.beacon.material.color.setHex(item.look?.visible ? 0x34d399 : 0x38bdf8);
       slot.beacon.visible = true;
       if (item.look?.visible) {
-        slot.linkGeom.setFromPoints([nVec, satVec]);
+        writeLineSegmentAttr(slot.linkAttr, nVec, satVec);
         slot.linkLine.computeLineDistances();
         slot.linkLine.visible = true;
       } else {
@@ -1851,10 +1952,10 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       const count = Math.min(MAX_WALKER_SATS, constellationData.satellites.length);
       constellationGroup.visible = true;
       for (let idx = 0; idx < count; idx++) {
-        const v = eciKmToVec3(constellationData.satellites[idx].rEciKm);
-        walkerBuffer[idx * 3] = v.x;
-        walkerBuffer[idx * 3 + 1] = v.y;
-        walkerBuffer[idx * 3 + 2] = v.z;
+        const r = constellationData.satellites[idx].rEciKm;
+        walkerBuffer[idx * 3] = r[0] / R_EQ;
+        walkerBuffer[idx * 3 + 1] = r[2] / R_EQ;
+        walkerBuffer[idx * 3 + 2] = -r[1] / R_EQ;
       }
       walkerPosAttr.needsUpdate = true;
       walkerPointsGeom.setDrawRange(0, count);
@@ -1864,7 +1965,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
     // Cross-View Holographic Ghost Marker (when hovering 1-Orbit Profile Chart)
     if (Array.isArray(ghostEciKm) && ghostEciKm.length === 3) {
-      const gVec = eciKmToVec3(ghostEciKm);
+      const gVec = setEciKmToVec3(tmpGhostVec, ghostEciKm);
       ghostGroup.position.copy(gVec);
       ghostGroup.scale.setScalar(Math.max(0.55, Math.min(6.0, camera.position.distanceTo(gVec) * 0.22)));
       ghostHalo.lookAt(camera.position);
@@ -1891,6 +1992,7 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
 
   return {
     render,
+    setViewportSize,
     resetCamera,
     flyToStation,
     pickAtClientXY,

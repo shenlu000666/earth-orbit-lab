@@ -148,21 +148,26 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Ambient Cosmic Nebula & Horizon Light Field (Provides Rich Chromatic Light to Refract Through Liquid Glass!) */
+/* Ambient Cosmic Nebula & Horizon Light Field
+   Uses wide soft multi-stop radial gradients WITHOUT real-time `filter: blur()` so the browser compositor
+   never allocates or re-blurs a 120vw x 120vh offscreen Gaussian buffer during animation! */
 .aurora-ambient {
   position: fixed;
-  inset: -10%;
+  inset: -8%;
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(36% 42% at 12% 26%, rgba(14, 165, 233, 0.34), rgba(56, 189, 248, 0.08) 52%, transparent 76%),
-    radial-gradient(32% 38% at 15% 82%, rgba(16, 185, 129, 0.24), transparent 72%),
-    radial-gradient(36% 36% at 88% 22%, rgba(99, 102, 241, 0.30), rgba(56, 189, 248, 0.08) 55%, transparent 76%),
-    radial-gradient(40% 30% at 76% 88%, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.12) 50%, transparent 75%),
-    radial-gradient(28% 22% at 48% 10%, rgba(125, 211, 252, 0.18), transparent 70%);
-  filter: blur(36px);
-  animation: auroraDrift 20s ease-in-out infinite alternate;
-  will-change: transform;
+    radial-gradient(42% 48% at 12% 26%, rgba(14, 165, 233, 0.30) 0%, rgba(56, 189, 248, 0.11) 46%, transparent 82%),
+    radial-gradient(38% 44% at 15% 82%, rgba(16, 185, 129, 0.21) 0%, rgba(16, 185, 129, 0.06) 48%, transparent 80%),
+    radial-gradient(42% 42% at 88% 22%, rgba(99, 102, 241, 0.26) 0%, rgba(56, 189, 248, 0.08) 50%, transparent 82%),
+    radial-gradient(46% 36% at 76% 88%, rgba(56, 189, 248, 0.21) 0%, rgba(168, 85, 247, 0.10) 48%, transparent 82%),
+    radial-gradient(34% 28% at 48% 10%, rgba(125, 211, 252, 0.15) 0%, transparent 78%);
+  animation: auroraDrift 24s ease-in-out infinite alternate;
+}
+
+body.sim-paused .aurora-ambient,
+body.sim-paused .pulse-dot {
+  animation-play-state: paused !important;
 }
 
 [data-theme="paper"] .aurora-ambient {

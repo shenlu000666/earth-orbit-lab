@@ -380,6 +380,60 @@ function matchesIsolateSlot(slot, kvBinding) {
 }
 
 /**
+ * Compact tuple codec for `catalog:v2` in `ORBIT_KV` (eliminates ~250 KB of repeated JSON property keys across 3,500 sats)
+ * Backward-compatible with legacy `{ satellites: [...] }` payloads.
+ */
+function packCompactCatalogForKV(payload) {
+  return {
+    u: payload.updatedAt,
+    s: payload.source,
+    c: payload.count,
+    t: (payload.satellites || []).map(sat =>
+      sat.curated
+        ? [sat.catnr, sat.name, sat.incDeg, sat.revPerDay, sat.line1, sat.line2, 1, sat.aliases || []]
+        : [sat.catnr, sat.name, sat.incDeg, sat.revPerDay, sat.line1, sat.line2]
+    )
+  };
+}
+
+function unpackCatalogFromKV(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (Array.isArray(raw.satellites)) return raw;
+  if (Array.isArray(raw.t)) {
+    const satellites = new Array(raw.t.length);
+    for (let i = 0; i < raw.t.length; i++) {
+      const row = raw.t[i];
+      satellites[i] = row[6]
+        ? {
+            catnr: row[0],
+            name: row[1],
+            incDeg: row[2],
+            revPerDay: row[3],
+            line1: row[4],
+            line2: row[5],
+            curated: true,
+            aliases: row[7] || []
+          }
+        : {
+            catnr: row[0],
+            name: row[1],
+            incDeg: row[2],
+            revPerDay: row[3],
+            line1: row[4],
+            line2: row[5]
+          };
+    }
+    return {
+      updatedAt: raw.u || "",
+      source: raw.s || "celestrak-kv-merged",
+      count: satellites.length,
+      satellites
+    };
+  }
+  return null;
+}
+
+/**
  * Fetch & merge CelesTrak active GP groups into Cloudflare KV (`ORBIT_KV`) + warm isolate index.
  * Preserves previously cached KV satellites when individual upstream groups time out or rate-limit.
  */
@@ -427,7 +481,7 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
       previousSats = isolateCatalogSlot.payload?.satellites;
     } else if (upstreamGroupsOk > 0) {
       try {
-        const prevKv = await env.ORBIT_KV.get(KV_CATALOG_KEY, "json");
+        const prevKv = unpackCatalogFromKV(await env.ORBIT_KV.get(KV_CATALOG_KEY, "json"));
         previousSats = prevKv?.satellites;
       } catch {
         // Ignore transient KV read failure during backfill
@@ -453,7 +507,7 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
     isolateCatalogSlot = buildIndexedCatalog(catalogPayload, env.ORBIT_KV);
     if (upstreamGroupsOk > 0) {
       try {
-        await env.ORBIT_KV.put(KV_CATALOG_KEY, JSON.stringify(catalogPayload), {
+        await env.ORBIT_KV.put(KV_CATALOG_KEY, JSON.stringify(packCompactCatalogForKV(catalogPayload)), {
           expirationTtl: KV_CATALOG_TTL_SEC
         });
       } catch {
@@ -524,9 +578,9 @@ async function getOrLoadIndexedCatalog(env, ctx) {
     }
   }
 
-  // Tier 2: Cloudflare KV Global Edge Read -> Populate Isolate Index
+  // Tier 2: Cloudflare KV Global Edge Read -> Unpack Compact Tuples & Populate Isolate Index
   try {
-    const cached = await env.ORBIT_KV.get(KV_CATALOG_KEY, "json");
+    const cached = unpackCatalogFromKV(await env.ORBIT_KV.get(KV_CATALOG_KEY, "json"));
     if (cached && Array.isArray(cached.satellites) && cached.satellites.length > 0) {
       isolateCatalogSlot = buildIndexedCatalog(cached, env.ORBIT_KV);
       return { ...isolateCatalogSlot, kvHit: true, memoryHit: false };
@@ -1315,7 +1369,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       Response.json(
         {
           ok: true,
-          version: "7.1.0",
+          version: "7.2.0",
           service: "earth-orbit-lab",
           platform,
           kvBound: Boolean(env?.ORBIT_KV),

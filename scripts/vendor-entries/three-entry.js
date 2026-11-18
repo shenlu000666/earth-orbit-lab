@@ -1,7 +1,9 @@
 export {
   WebGLRenderer,
+  WebGLRenderTarget,
   Scene,
   PerspectiveCamera,
+  OrthographicCamera,
   Group,
   Mesh,
   Line,

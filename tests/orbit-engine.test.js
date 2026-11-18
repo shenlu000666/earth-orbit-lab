@@ -345,7 +345,7 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "7.1.0");
+  assert.equal(healthJson.version, "7.2.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -932,4 +932,64 @@ test("V7.1: Kinematic adaptive SGP4 CPA accuracy, 3-tier zero-KV share LRU, part
     );
     assert.equal(second.status, 304, `${path} must return 304 Not Modified on matching ETag`);
   }
+});
+
+test("V7.2: Compact KV tuple codec byte savings, cold-isolate hydration & pre-baked GPU shader / compositor footprint", async () => {
+  // 1) Compact KV tuple codec cuts JSON payload size & hydrates losslessly on a cold isolate
+  const kvStore = new Map();
+  const writerEnv = {
+    ORBIT_KV: {
+      async get(k, t) {
+        const v = kvStore.get(k);
+        return v === undefined ? null : t === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) {
+        kvStore.set(k, String(v));
+      }
+    }
+  };
+
+  const bulkLines = [];
+  for (let n = 60100; n < 60220; n++) {
+    bulkLines.push(
+      `STARLINK-TEST-${n}`,
+      `1 ${n}U 24099A   25061.25000000  .00002100  00000+0  15000-3 0  9991`,
+      `2 ${n}  53.1500 120.2500 0001400  85.0000 275.0000 15.06400000 12345`
+    );
+  }
+  const fullPayload = await refreshSatelliteCatalogKV(writerEnv, async () => new Response(bulkLines.join("\n"), { status: 200 }));
+  const rawKvJson = kvStore.get("catalog:v2");
+  const fullObjJson = JSON.stringify(fullPayload);
+  assert.ok(rawKvJson.length < fullObjJson.length * 0.78, `Expected >22% KV byte savings: ${rawKvJson.length} vs ${fullObjJson.length}`);
+
+  // Simulate a cold isolate reading `catalog:v2` from KV via a distinct KV binding object
+  const coldEnv = {
+    ORBIT_KV: {
+      async get(k, t) {
+        const v = kvStore.get(k);
+        return v === undefined ? null : t === "json" ? JSON.parse(v) : v;
+      },
+      async put() {}
+    }
+  };
+  const coldSearch = await (
+    await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=60155"), { env: coldEnv })
+  ).json();
+  assert.equal(coldSearch.kvHit, true);
+  assert.equal(coldSearch.memoryHit, false);
+  assert.equal(coldSearch.results[0].catnr, 60155);
+
+  const coldAliasSearch = await (
+    await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=%E5%A4%A9%E5%AE%AB"), { env: coldEnv })
+  ).json();
+  assert.ok(coldAliasSearch.results.some(s => s.catnr === 48274), "Curated aliases must survive compact tuple round-trip");
+
+  // 2) Verify GPU relief/cloud pre-bake & zero real-time aurora blur filter
+  const webglSrc = readFileSync("public/scene3d-webgl.js", "utf8");
+  assert.ok(webglSrc.includes("bakedReliefCloudTarget"), "3D Earth/cloud static noise must be pre-baked once on GPU");
+  assert.ok(webglSrc.includes("createDynamicLineGeom"), "Per-frame 3D lines must reuse DynamicDrawUsage buffers");
+
+  const cssSrc = readFileSync("public/styles.css", "utf8");
+  const auroraBlock = cssSrc.slice(cssSrc.indexOf(".aurora-ambient {"), cssSrc.indexOf("[data-theme=\"paper\"] .aurora-ambient"));
+  assert.ok(!auroraBlock.includes("filter: blur("), ".aurora-ambient must not trigger real-time fullscreen Gaussian blur");
 });
