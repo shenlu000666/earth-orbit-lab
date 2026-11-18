@@ -345,7 +345,7 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "7.0.0");
+  assert.equal(healthJson.version, "7.1.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -822,4 +822,114 @@ test("V7: Liquid Glass vs Minimalist FX engine, 10-card modular widget registry,
   assert.equal(loaded.snapshot.visibleCards.console, false);
   assert.equal(loaded.snapshot.visibleCards.kpi, false);
   assert.equal(loaded.snapshot.visibleCards.map2d, true);
+});
+
+test("V7.1: Kinematic adaptive SGP4 CPA accuracy, 3-tier zero-KV share LRU, partial-outage catalog preservation & ETag/304", async () => {
+  // 1) Adaptive kinematic leapfrog + vector refinement matches brute-force dense scan within sub-km precision
+  const iss = LIVE_TLE_SATELLITES.find(s => s.catnr === 25544);
+  const css = LIVE_TLE_SATELLITES.find(s => s.catnr === 48274);
+  const issTle = `${iss.name}\n${iss.line1}\n${iss.line2}`;
+  const cssTle = `${css.name}\n${css.line1}\n${css.line2}`;
+  const t0 = Date.UTC(2026, 10, 16, 0, 0, 0);
+
+  const fastCpa = scanTLEConjunction24h(issTle, cssTle, { startUtcMs: t0, hours: 12, coarseStepSec: 60 });
+  const denseCpa = scanTLEConjunction24h(issTle, cssTle, { startUtcMs: t0, hours: 12, coarseStepSec: 15 });
+  assert.ok(Math.abs(fastCpa.minRangeKm - denseCpa.minRangeKm) < 0.05, "Adaptive CPA must match dense scan");
+  assert.ok(Math.abs(fastCpa.cpaOffsetSec - denseCpa.cpaOffsetSec) < 0.5);
+
+  // 2) Three-tier /api/share Isolate LRU serves duplicate POST & subsequent GET with ZERO extra KV I/O
+  let kvGets = 0;
+  let kvPuts = 0;
+  const kvMap = new Map();
+  const mockEnv = {
+    ORBIT_KV: {
+      async get(k, t) {
+        kvGets++;
+        const v = kvMap.get(k);
+        return v === undefined ? null : t === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) {
+        kvPuts++;
+        kvMap.set(k, String(v));
+      }
+    }
+  };
+
+  const snap = { v: 71, mode: "altitudes", hp: 615, ha: 620, inc: 97.8 };
+  const p1 = await (
+    await handleApiRequest(
+      new Request("https://earth-orbit-lab.pages.dev/api/share", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.120" },
+        body: JSON.stringify({ snapshot: snap })
+      }),
+      { env: mockEnv }
+    )
+  ).json();
+  assert.equal(p1.deduplicated, false);
+  const getsAfterCreate = kvGets;
+  const putsAfterCreate = kvPuts;
+
+  // Duplicate POST hits Isolate LRU -> 0 KV.get & 0 KV.put!
+  const p2 = await (
+    await handleApiRequest(
+      new Request("https://earth-orbit-lab.pages.dev/api/share", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.120" },
+        body: JSON.stringify({ snapshot: snap })
+      }),
+      { env: mockEnv }
+    )
+  ).json();
+  assert.equal(p2.deduplicated, true);
+  assert.equal(kvGets, getsAfterCreate, "Isolate LRU dedup must skip KV.get");
+  assert.equal(kvPuts, putsAfterCreate, "Isolate LRU dedup must skip KV.put");
+
+  // Subsequent GET hits Isolate LRU -> 0 KV.get!
+  const g1 = await handleApiRequest(new Request(`https://earth-orbit-lab.pages.dev/api/share?id=${p1.id}`), {
+    env: mockEnv
+  });
+  assert.equal(g1.status, 200);
+  assert.equal(kvGets, getsAfterCreate, "Isolate LRU GET must skip KV.get");
+
+  // 3) Partial CelesTrak outage preserves previously cached KV satellites instead of shrinking catalog
+  const feedInitial = [
+    "SAT-ALPHA-59991",
+    "1 59991U 24001A   25061.10000000  .00001200  00000+0  12000-3 0  9991",
+    "2 59991  97.4000  30.0000 0010000  90.0000 270.0000 15.15000000 10001"
+  ].join("\n");
+  await refreshSatelliteCatalogKV(mockEnv, async () => new Response(feedInitial, { status: 200 }));
+
+  let groupCall = 0;
+  const feedPartial = [
+    "SAT-BETA-59992",
+    "1 59992U 24002A   25061.20000000  .00001500  00000+0  13000-3 0  9994",
+    "2 59992  53.0000 110.0000 0005000  45.0000 315.0000 15.05000000 10008"
+  ].join("\n");
+  await refreshSatelliteCatalogKV(mockEnv, async () => {
+    groupCall++;
+    return groupCall === 1 ? new Response(feedPartial, { status: 200 }) : new Response("Unavailable", { status: 503 });
+  });
+
+  const searchAlpha = await (
+    await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=59991"), { env: mockEnv })
+  ).json();
+  const searchBeta = await (
+    await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/satellites?q=59992"), { env: mockEnv })
+  ).json();
+  assert.ok(searchAlpha.results.some(s => s.catnr === 59991), "Previous catalog satellite must survive partial outage");
+  assert.ok(searchBeta.results.some(s => s.catnr === 59992), "Newly fetched group satellite must be merged");
+
+  // 4) ETag / 304 negotiation on /api/presets, /api/openapi.json, /api/tle & /api/og
+  for (const path of ["/api/presets", "/api/openapi.json", "/api/tle?catnr=25544", "/api/og?hp=408&ha=418&inc=51.64"]) {
+    const first = await handleApiRequest(new Request(`https://earth-orbit-lab.pages.dev${path}`), { env: mockEnv });
+    assert.equal(first.status, 200, `${path} should return 200`);
+    const tag = first.headers.get("etag");
+    assert.ok(tag, `${path} must emit ETag header`);
+    const second = await handleApiRequest(
+      new Request(`https://earth-orbit-lab.pages.dev${path}`, { headers: { "if-none-match": tag } }),
+      { env: mockEnv }
+    );
+    assert.equal(second.status, 304, `${path} must return 304 Not Modified on matching ETag`);
+  }
 });

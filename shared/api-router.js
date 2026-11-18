@@ -33,12 +33,123 @@ const MAX_SHARE_WRITES_PER_MIN = 15;
 const BASE62_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 const CELESTRAK_GROUPS = ["stations", "visual", "weather", "beidou", "gnss", "amateur", "science"];
+const MAX_UPSTREAM_TLE_CONCURRENCY = 4;
+const MAX_ISOLATE_SHARE_LRU = 256;
 
-// Ephemeral fallback store & two-tier in-isolate hot catalog index
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder("utf-8");
+
+// Pre-serialized static JSON payloads (zero per-request JSON.stringify / UTF-8 encoding overhead)
+const PRESETS_ETAG = 'W/"presets-v7.1"';
+const PRESETS_BODY_BYTES = TEXT_ENCODER.encode(
+  JSON.stringify({
+    ok: true,
+    count: PRESET_ORBITS.length,
+    presets: PRESET_ORBITS,
+    groundStations: GROUND_STATIONS
+  })
+);
+
+const OPENAPI_ETAG = 'W/"openapi-v7.1"';
+const OPENAPI_BODY_BYTES = TEXT_ENCODER.encode(
+  JSON.stringify({
+    openapi: "3.1.0",
+    info: {
+      title: "Earth Orbit Lab v7.1 Edge Astrodynamics, SDA Conjunction & KV API",
+      version: "7.1.0",
+      description:
+        "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, zero-GC 24h-48h SGP4 CPA conjunction screening, two-tier Isolate+KV satellite search with single-flight SWR & ETag/304, three-tier Edge-cached SHA-256 mission snapshots, and dynamic SVG OG cards."
+    },
+    paths: {
+      "/api/health": { get: { summary: "Edge node health, ORBIT_KV & hot index status" } },
+      "/api/presets": { get: { summary: "Pre-serialized classical orbit presets and tracking stations (ETag/304)" } },
+      "/api/tle": { get: { summary: "Fetch single (?catnr=) or batch (?catnrs=a,b,c) NORAD 2-line element sets (ETag/304)" } },
+      "/api/satellites": { get: { summary: "O(1)-indexed bilingual fuzzy search across KV-cached CelesTrak satellites (ETag/304)" } },
+      "/api/conjunction": { post: { summary: "Zero-GC kinematic adaptive 24h-48h Closest Point of Approach (CPA) screening" } },
+      "/api/share": {
+        get: { summary: "Load an immutable 3-tier cached mission snapshot by content-addressed short ID" },
+        post: { summary: "Sanitize & idempotently persist mission state via Isolate LRU + Edge Cache + KV" }
+      },
+      "/api/og": { get: { summary: "Dynamic 1200x630 Edge SVG social preview card (ETag/304)" } },
+      "/api/calculate": {
+        get: { summary: "Calculate full orbital state, drag & maneuver budget via query params" },
+        post: { summary: "Calculate full orbital state, drag & maneuver budget via streaming bounded JSON" }
+      }
+    }
+  })
+);
+
+// Per-isolate random salt so raw client IPs are never retained in V8 Isolate RAM
+const RATE_SALT = (() => {
+  const arr = new Uint32Array(2);
+  crypto.getRandomValues(arr);
+  return arr;
+})();
+
+// Ephemeral fallback store, 3-tier share LRU, O(1) ring-buffer rate map & single-flight catalog state
 const memoryShareFallback = new Map();
+const isolateShareLru = new Map();
+const isolateSingleTleLru = new Map();
+const SINGLE_TLE_LRU_TTL_MS = 30 * 60 * 1000;
 const shareWriteRateMap = new Map();
+const mockRefreshPromises = new WeakMap();
 let isolateCatalogSlot = null;
-let swrRefreshInFlight = false;
+let curatedLocalCatalogSlot = null;
+let prodCatalogRefreshPromise = null;
+
+function isPlainMockKv(kvBinding) {
+  return Boolean(kvBinding && Object.getPrototypeOf(kvBinding) === Object.prototype);
+}
+
+function getKvScopeTag(env) {
+  if (!env?.ORBIT_KV) return null;
+  return isPlainMockKv(env.ORBIT_KV) ? env.ORBIT_KV : "CF_KV";
+}
+
+function getShareLru(id, scopeTag) {
+  const entry = isolateShareLru.get(id);
+  if (!entry || entry.scopeTag !== scopeTag) return null;
+  isolateShareLru.delete(id);
+  isolateShareLru.set(id, entry);
+  return entry.record;
+}
+
+function putShareLru(id, record, scopeTag) {
+  if (isolateShareLru.has(id)) {
+    isolateShareLru.delete(id);
+  } else if (isolateShareLru.size >= MAX_ISOLATE_SHARE_LRU) {
+    const oldest = isolateShareLru.keys().next().value;
+    isolateShareLru.delete(oldest);
+  }
+  isolateShareLru.set(id, { record, scopeTag });
+}
+
+function hashClientRateKey(rawIp) {
+  let h1 = (0x811c9dc5 ^ RATE_SALT[0]) >>> 0;
+  let h2 = (0x01000193 ^ RATE_SALT[1]) >>> 0;
+  for (let i = 0; i < rawIp.length; i++) {
+    const ch = rawIp.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+async function mapWithConcurrency(items, limit, mapper) {
+  if (items.length <= limit) {
+    return Promise.all(items.map(mapper));
+  }
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await mapper(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 /**
  * Privacy-safe structured JSON operational log (strictly zero client IP / PII)
@@ -49,7 +160,7 @@ function logEdgeEvent(event, fields = {}) {
     console.log(
       JSON.stringify({
         service: "earth-orbit-lab",
-        version: "7.0.0",
+        version: "7.1.0",
         event,
         ts: new Date().toISOString(),
         ...fields
@@ -60,26 +171,51 @@ function logEdgeEvent(event, fields = {}) {
   }
 }
 
+/**
+ * Zero-allocation O(1) circular ring-buffer sliding-window rate limiter with salted non-PII client keys
+ */
 function checkShareWriteRateLimit(request, maxPerMin = MAX_SHARE_WRITES_PER_MIN) {
   const clientIp =
     request.headers.get("cf-connecting-ip") ||
     (request.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
     "anonymous-edge";
+  const clientKey = hashClientRateKey(clientIp);
   const now = Date.now();
+
   if (shareWriteRateMap.size > 1000) {
-    for (const [k, stamps] of shareWriteRateMap.entries()) {
-      if (!stamps.length || now - stamps[stamps.length - 1] > SHARE_RATE_WINDOW_MS) {
+    for (const [k, b] of shareWriteRateMap.entries()) {
+      if (now - b.lastSeen > SHARE_RATE_WINDOW_MS) {
         shareWriteRateMap.delete(k);
       }
     }
   }
-  const recent = (shareWriteRateMap.get(clientIp) || []).filter(ts => now - ts < SHARE_RATE_WINDOW_MS);
-  if (recent.length >= maxPerMin) {
-    const retryAfterSec = Math.max(1, Math.ceil((SHARE_RATE_WINDOW_MS - (now - recent[0])) / 1000));
+
+  let bucket = shareWriteRateMap.get(clientKey);
+  if (!bucket || bucket.ring.length !== maxPerMin) {
+    bucket = {
+      ring: new Float64Array(maxPerMin),
+      head: 0,
+      count: 0,
+      lastSeen: now
+    };
+    shareWriteRateMap.set(clientKey, bucket);
+  }
+
+  while (bucket.count > 0 && now - bucket.ring[bucket.head] >= SHARE_RATE_WINDOW_MS) {
+    bucket.head = (bucket.head + 1) % maxPerMin;
+    bucket.count -= 1;
+  }
+
+  if (bucket.count >= maxPerMin) {
+    const oldestTs = bucket.ring[bucket.head];
+    const retryAfterSec = Math.max(1, Math.ceil((SHARE_RATE_WINDOW_MS - (now - oldestTs)) / 1000));
     return { allowed: false, retryAfterSec };
   }
-  recent.push(now);
-  shareWriteRateMap.set(clientIp, recent);
+
+  const tail = (bucket.head + bucket.count) % maxPerMin;
+  bucket.ring[tail] = now;
+  bucket.count += 1;
+  bucket.lastSeen = now;
   return { allowed: true, retryAfterSec: 0 };
 }
 
@@ -137,7 +273,7 @@ function canonicalJsonStringify(val) {
  */
 async function computeDeterministicShareId(sanitizedSnapshot, len = 8) {
   const canonical = canonicalJsonStringify(sanitizedSnapshot);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(canonical)));
   let out = "";
   for (let i = 0; i < len; i++) {
     const combined = ((digest[i * 2] << 8) | digest[i * 2 + 1]) % BASE62_ALPHABET.length;
@@ -241,7 +377,7 @@ function matchesIsolateSlot(slot, kvBinding) {
 
 /**
  * Fetch & merge CelesTrak active GP groups into Cloudflare KV (`ORBIT_KV`) + warm isolate index.
- * Invoked automatically by Cron Trigger (`0 *\/4 * * *`) and lazily via SWR / cold KV miss.
+ * Preserves previously cached KV satellites when individual upstream groups time out or rate-limit.
  */
 export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
   const t0 = Date.now();
@@ -252,7 +388,7 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
     try {
       const url = `https://celestrak.org/NORAD/elements/gp.php?GROUP=${group}&FORMAT=TLE`;
       const resp = await fetchImpl(url, {
-        headers: { "user-agent": "EarthOrbitLab/6.0 (+https://earth-orbit-lab.pages.dev)" },
+        headers: { "user-agent": "EarthOrbitLab/7.1 (+https://earth-orbit-lab.pages.dev)" },
         signal: AbortSignal.timeout(4000)
       });
       if (!resp.ok) return [];
@@ -276,6 +412,28 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
         existing.revPerDay = sat.revPerDay;
       } else if (merged.size < 3500) {
         merged.set(sat.catnr, sat);
+      }
+    }
+  }
+
+  // Partial-outage resilience: backfill unaffected satellites from previous Isolate/KV catalog
+  if (env?.ORBIT_KV && upstreamGroupsOk < CELESTRAK_GROUPS.length) {
+    let previousSats = null;
+    if (matchesIsolateSlot(isolateCatalogSlot, env.ORBIT_KV)) {
+      previousSats = isolateCatalogSlot.payload?.satellites;
+    } else if (upstreamGroupsOk > 0) {
+      try {
+        const prevKv = await env.ORBIT_KV.get(KV_CATALOG_KEY, "json");
+        previousSats = prevKv?.satellites;
+      } catch {
+        // Ignore transient KV read failure during backfill
+      }
+    }
+    if (Array.isArray(previousSats)) {
+      for (const prevSat of previousSats) {
+        if (!merged.has(prevSat.catnr) && merged.size < 3500) {
+          merged.set(prevSat.catnr, prevSat);
+        }
       }
     }
   }
@@ -310,32 +468,53 @@ export async function refreshSatelliteCatalogKV(env, fetchImpl = fetch) {
   return catalogPayload;
 }
 
+/**
+ * Single-flight wrapper preventing concurrent cold-start / SWR upstream CelesTrak stampedes
+ */
+function triggerSingleFlightCatalogRefresh(env) {
+  if (!env?.ORBIT_KV) return refreshSatelliteCatalogKV(env);
+  if (isPlainMockKv(env.ORBIT_KV)) {
+    let p = mockRefreshPromises.get(env.ORBIT_KV);
+    if (!p) {
+      p = refreshSatelliteCatalogKV(env).finally(() => {
+        mockRefreshPromises.delete(env.ORBIT_KV);
+      });
+      mockRefreshPromises.set(env.ORBIT_KV, p);
+    }
+    return p;
+  }
+  if (!prodCatalogRefreshPromise) {
+    prodCatalogRefreshPromise = refreshSatelliteCatalogKV(env).finally(() => {
+      prodCatalogRefreshPromise = null;
+    });
+  }
+  return prodCatalogRefreshPromise;
+}
+
 async function getOrLoadIndexedCatalog(env, ctx) {
   if (!env?.ORBIT_KV) {
-    const base = Array.from(buildCuratedBaseMap().values());
-    const localPayload = {
-      updatedAt: new Date().toISOString(),
-      source: "curated-local",
-      count: base.length,
-      satellites: base
-    };
-    return { ...buildIndexedCatalog(localPayload, null), kvHit: false, memoryHit: false };
+    if (!curatedLocalCatalogSlot) {
+      const base = Array.from(buildCuratedBaseMap().values());
+      const localPayload = {
+        updatedAt: new Date().toISOString(),
+        source: "curated-local",
+        count: base.length,
+        satellites: base
+      };
+      curatedLocalCatalogSlot = buildIndexedCatalog(localPayload, null);
+    }
+    return { ...curatedLocalCatalogSlot, kvHit: false, memoryHit: true };
   }
 
-  // Tier 1: Zero-IO In-Isolate Hot Memory Index (+ non-blocking SWR background refresh)
+  // Tier 1: Zero-IO In-Isolate Hot Memory Index (+ non-blocking single-flight SWR refresh)
   if (matchesIsolateSlot(isolateCatalogSlot, env.ORBIT_KV)) {
     const ageMs = Date.now() - isolateCatalogSlot.loadedAtMs;
     if (ageMs <= HOT_CACHE_FRESH_MS) {
       return { ...isolateCatalogSlot, kvHit: true, memoryHit: true };
     }
     if (ageMs <= HOT_CACHE_SWR_MS) {
-      if (ctx && typeof ctx.waitUntil === "function" && !swrRefreshInFlight) {
-        swrRefreshInFlight = true;
-        ctx.waitUntil(
-          refreshSatelliteCatalogKV(env).finally(() => {
-            swrRefreshInFlight = false;
-          })
-        );
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(triggerSingleFlightCatalogRefresh(env));
       }
       return { ...isolateCatalogSlot, kvHit: true, memoryHit: true };
     }
@@ -349,11 +528,11 @@ async function getOrLoadIndexedCatalog(env, ctx) {
       return { ...isolateCatalogSlot, kvHit: true, memoryHit: false };
     }
   } catch {
-    // Fall through to live refresh
+    // Fall through to single-flight live refresh
   }
 
-  // Cold miss: refresh from CelesTrak & populate KV + Isolate Index
-  const fresh = await refreshSatelliteCatalogKV(env);
+  // Cold miss: single-flight CelesTrak refresh (deduplicates concurrent cold requests)
+  const fresh = await triggerSingleFlightCatalogRefresh(env);
   if (!matchesIsolateSlot(isolateCatalogSlot, env.ORBIT_KV)) {
     isolateCatalogSlot = buildIndexedCatalog(fresh, env.ORBIT_KV);
   }
@@ -441,9 +620,13 @@ async function handleSatelliteSearchEndpoint(request, url, env, ctx) {
 }
 
 /**
- * Cloudflare KV Content-Addressed Short-URL Engineering Snapshot (`POST /api/share` & `GET /api/share?id=<code>`)
+ * Three-Tier Content-Addressed Short-URL Engineering Snapshot (`POST /api/share` & `GET /api/share?id=<code>`)
+ * Read/Dedup Hierarchy: Tier 1 Isolate LRU -> Tier 2 Cloudflare Edge Cache API (`caches.default`) -> Tier 3 `ORBIT_KV`
  */
-async function handleShareEndpoint(request, url, env) {
+async function handleShareEndpoint(request, url, env, ctx) {
+  const scopeTag = getKvScopeTag(env);
+  const edgeCache = scopeTag === "CF_KV" && typeof caches !== "undefined" ? caches.default : null;
+
   if (request.method === "GET") {
     const id = (url.searchParams.get("id") || "").trim();
     if (!/^[A-Za-z0-9]{6,16}$/.test(id)) {
@@ -458,9 +641,42 @@ async function handleShareEndpoint(request, url, env) {
       return new Response(null, { status: 304, headers: { ...IMMUTABLE_SHARE_HEADERS, etag } });
     }
 
-    let record = null;
-    if (env?.ORBIT_KV) {
+    // Tier 1: Zero-IO Isolate LRU
+    let record = getShareLru(id, scopeTag);
+
+    // Tier 2: Cloudflare Edge Cache API (local PoP hit without KV network read)
+    const shareCacheKey = edgeCache
+      ? new Request(`https://share-cache.earth-orbit-lab.internal/s/${id}`, { method: "GET" })
+      : null;
+    if (!record && edgeCache && shareCacheKey) {
+      try {
+        const edgeHit = await edgeCache.match(shareCacheKey);
+        if (edgeHit) {
+          record = await edgeHit.json();
+          if (record?.snapshot) putShareLru(id, record, scopeTag);
+        }
+      } catch {
+        // Fall through to KV
+      }
+    }
+
+    // Tier 3: Global Cloudflare KV (+ async backfill of Tier 1 & Tier 2)
+    if (!record && env?.ORBIT_KV) {
       record = await env.ORBIT_KV.get(`share:${id}`, "json");
+      if (record?.snapshot) {
+        putShareLru(id, record, scopeTag);
+        if (edgeCache && shareCacheKey) {
+          const cacheResp = new Response(JSON.stringify(record), {
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "public, max-age=86400, immutable"
+            }
+          });
+          const putTask = edgeCache.put(shareCacheKey, cacheResp).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putTask);
+          else await putTask;
+        }
+      }
     }
     if (!record && memoryShareFallback.has(id)) {
       record = memoryShareFallback.get(id);
@@ -515,21 +731,55 @@ async function handleShareEndpoint(request, url, env) {
       let persistedIn = "memory-ephemeral";
       let deduplicated = false;
       if (env?.ORBIT_KV) {
-        const existing = await env.ORBIT_KV.get(`share:${id}`, "json");
-        if (existing && existing.snapshot) {
+        persistedIn = "cloudflare-kv";
+        const shareCacheKey = edgeCache
+          ? new Request(`https://share-cache.earth-orbit-lab.internal/s/${id}`, { method: "GET" })
+          : null;
+
+        // Fast deduplication check in Isolate LRU or Edge Cache (skips both KV.get & KV.put!)
+        let knownRecord = getShareLru(id, scopeTag);
+        if (!knownRecord && edgeCache && shareCacheKey) {
+          try {
+            const edgeHit = await edgeCache.match(shareCacheKey);
+            if (edgeHit) {
+              knownRecord = await edgeHit.json();
+              if (knownRecord?.snapshot) putShareLru(id, knownRecord, scopeTag);
+            }
+          } catch {
+            // Fall through to KV check
+          }
+        }
+
+        if (knownRecord?.snapshot) {
           deduplicated = true;
         } else {
-          await env.ORBIT_KV.put(
-            `share:${id}`,
-            JSON.stringify({
+          const existing = await env.ORBIT_KV.get(`share:${id}`, "json");
+          if (existing && existing.snapshot) {
+            deduplicated = true;
+            putShareLru(id, existing, scopeTag);
+          } else {
+            const newRecord = {
               id,
               createdAt: new Date().toISOString(),
               snapshot
-            }),
-            { expirationTtl: KV_SHARE_TTL_SEC }
-          );
+            };
+            const serialized = JSON.stringify(newRecord);
+            await env.ORBIT_KV.put(`share:${id}`, serialized, { expirationTtl: KV_SHARE_TTL_SEC });
+            putShareLru(id, newRecord, scopeTag);
+
+            if (edgeCache && shareCacheKey) {
+              const cacheResp = new Response(serialized, {
+                headers: {
+                  "content-type": "application/json; charset=utf-8",
+                  "cache-control": "public, max-age=86400, immutable"
+                }
+              });
+              const putTask = edgeCache.put(shareCacheKey, cacheResp).catch(() => {});
+              if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putTask);
+              else await putTask;
+            }
+          }
         }
-        persistedIn = "cloudflare-kv";
       } else {
         if (memoryShareFallback.has(id)) {
           deduplicated = true;
@@ -538,11 +788,13 @@ async function handleShareEndpoint(request, url, env) {
             const oldestKey = memoryShareFallback.keys().next().value;
             memoryShareFallback.delete(oldestKey);
           }
-          memoryShareFallback.set(id, {
+          const newRecord = {
             id,
             createdAt: new Date().toISOString(),
             snapshot
-          });
+          };
+          memoryShareFallback.set(id, newRecord);
+          putShareLru(id, newRecord, scopeTag);
         }
       }
 
@@ -569,13 +821,25 @@ async function handleShareEndpoint(request, url, env) {
 }
 
 /**
- * Dynamic 1200x630 Edge SVG OpenGraph Social Preview Card (`GET /api/og`)
+ * Dynamic 1200x630 Edge SVG OpenGraph Social Preview Card (`GET /api/og`) with ETag/304 negotiation
  */
-function handleOgCardEndpoint(url) {
+function handleOgCardEndpoint(request, url) {
   const hp = Math.max(80, Math.min(400000, Number(url.searchParams.get("hp")) || 408));
   const ha = Math.max(hp, Math.min(400000, Number(url.searchParams.get("ha")) || 418));
   const inc = Math.max(0, Math.min(180, Number(url.searchParams.get("inc")) || 51.64));
   const title = (url.searchParams.get("name") || "地球卫星轨道计算与测控可视化平台").slice(0, 40);
+
+  const etag = `W/"og-7.1-${Math.round(hp * 10)}-${Math.round(ha * 10)}-${Math.round(inc * 100)}-${encodeURIComponent(title)}"`;
+  const ogHeaders = {
+    "content-type": "image/svg+xml; charset=utf-8",
+    "cache-control": "public, max-age=3600, stale-while-revalidate=86400",
+    etag,
+    "x-content-type-options": "nosniff",
+    "access-control-allow-origin": "*"
+  };
+  if (request.headers.get("if-none-match") === etag) {
+    return new Response(null, { status: 304, headers: ogHeaders });
+  }
 
   const calc = calculateOrbit({
     mode: "altitudes",
@@ -654,12 +918,7 @@ function handleOgCardEndpoint(url) {
 
   return new Response(svg, {
     status: 200,
-    headers: {
-      "content-type": "image/svg+xml; charset=utf-8",
-      "cache-control": "public, max-age=3600",
-      "x-content-type-options": "nosniff",
-      "access-control-allow-origin": "*"
-    }
+    headers: ogHeaders
   });
 }
 
@@ -728,7 +987,13 @@ async function resolveSingleCatnrTle(catnr, indexedCatalog, request, ctx) {
     };
   }
 
-  // 2) Cloudflare Edge Cache API
+  // 2) In-Isolate Single-NORAD TLE LRU (30 min TTL for uncurated NORAD IDs outside the 3,500-sat KV catalog)
+  const memTle = isolateSingleTleLru.get(catnr);
+  if (memTle && Date.now() - memTle.storedAtMs < SINGLE_TLE_LRU_TTL_MS) {
+    return { ...memTle.payload, cacheHit: true, colo: request.cf?.colo || "EDGE" };
+  }
+
+  // 3) Cloudflare Edge Cache API
   const edgeCache = typeof caches !== "undefined" ? caches.default : null;
   const cacheKey = new Request(`https://tle-cache.earth-orbit-lab.internal/catnr/${catnr}`, {
     method: "GET"
@@ -738,6 +1003,7 @@ async function resolveSingleCatnrTle(catnr, indexedCatalog, request, ctx) {
       const cachedResp = await edgeCache.match(cacheKey);
       if (cachedResp) {
         const cachedData = await cachedResp.json();
+        isolateSingleTleLru.set(catnr, { payload: cachedData, storedAtMs: Date.now() });
         return { ...cachedData, cacheHit: true, colo: request.cf?.colo || "EDGE" };
       }
     } catch {
@@ -774,6 +1040,11 @@ async function resolveSingleCatnrTle(catnr, indexedCatalog, request, ctx) {
           fetchedAt: new Date().toISOString(),
           colo: request.cf?.colo || "EDGE"
         };
+
+        if (isolateSingleTleLru.size >= 128) {
+          isolateSingleTleLru.delete(isolateSingleTleLru.keys().next().value);
+        }
+        isolateSingleTleLru.set(catnr, { payload, storedAtMs: Date.now() });
 
         if (edgeCache) {
           const cacheable = new Response(JSON.stringify(payload), {
@@ -813,8 +1084,21 @@ async function resolveSingleCatnrTle(catnr, indexedCatalog, request, ctx) {
   return null;
 }
 
+function computeTleItemsEtag(items) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < items.length; i++) {
+    const s = items[i];
+    const sig = `${s.catnr}:${String(s.line1 || "").slice(18, 32)}:${String(s.line2 || "").slice(-6)}`;
+    for (let j = 0; j < sig.length; j++) {
+      h = Math.imul(h ^ sig.charCodeAt(j), 0x01000193) >>> 0;
+    }
+  }
+  return `W/"tle-${items.length}-${h.toString(36)}"`;
+}
+
 /**
  * Single & Batch Multi-Satellite TLE Endpoint (`GET /api/tle?catnr=25544` or `GET /api/tle?catnrs=25544,48274`)
+ * Features bounded upstream CelesTrak concurrency (`MAX_UPSTREAM_TLE_CONCURRENCY = 4`) & epoch-aware ETag/304.
  */
 async function handleTleEndpoint(request, url, env, ctx) {
   const batchParam = url.searchParams.get("catnrs");
@@ -836,8 +1120,14 @@ async function handleTleEndpoint(request, url, env, ctx) {
     }
 
     const indexed = env?.ORBIT_KV ? await getOrLoadIndexedCatalog(env, ctx) : null;
-    const resolved = await Promise.all(ids.map(id => resolveSingleCatnrTle(id, indexed, request, ctx)));
+    const resolved = await mapWithConcurrency(ids, MAX_UPSTREAM_TLE_CONCURRENCY, id =>
+      resolveSingleCatnrTle(id, indexed, request, ctx)
+    );
     const items = resolved.filter(Boolean);
+    const etag = computeTleItemsEtag(items);
+    if (request.headers.get("if-none-match") === etag) {
+      return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag } });
+    }
     return Response.json(
       {
         ok: true,
@@ -845,19 +1135,23 @@ async function handleTleEndpoint(request, url, env, ctx) {
         colo: request.cf?.colo || "EDGE",
         satellites: items
       },
-      { headers: TLE_HTTP_HEADERS }
+      { headers: { ...TLE_HTTP_HEADERS, etag } }
     );
   }
 
   const catnrParam = url.searchParams.get("catnr");
   if (!catnrParam) {
+    const etag = computeTleItemsEtag(LIVE_TLE_SATELLITES);
+    if (request.headers.get("if-none-match") === etag) {
+      return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag } });
+    }
     return Response.json(
       {
         ok: true,
         count: LIVE_TLE_SATELLITES.length,
         satellites: LIVE_TLE_SATELLITES
       },
-      { headers: TLE_HTTP_HEADERS }
+      { headers: { ...TLE_HTTP_HEADERS, etag } }
     );
   }
 
@@ -872,7 +1166,11 @@ async function handleTleEndpoint(request, url, env, ctx) {
   const indexed = env?.ORBIT_KV ? await getOrLoadIndexedCatalog(env, ctx) : null;
   const hit = await resolveSingleCatnrTle(catnr, indexed, request, ctx);
   if (hit) {
-    return Response.json(hit, { headers: TLE_HTTP_HEADERS });
+    const etag = computeTleItemsEtag([hit]);
+    if (request.headers.get("if-none-match") === etag) {
+      return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag } });
+    }
+    return Response.json(hit, { headers: { ...TLE_HTTP_HEADERS, etag } });
   }
 
   return Response.json(
@@ -953,7 +1251,7 @@ export async function readBoundedJson(request, maxBytes = MAX_POST_BODY_BYTES) {
 
   if (!request.body || typeof request.body.getReader !== "function") {
     const rawText = await request.text();
-    if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+    if (TEXT_ENCODER.encode(rawText).byteLength > maxBytes) {
       const err = new Error(`Payload exceeds ${maxBytes} bytes limit`);
       err.status = 413;
       throw err;
@@ -968,7 +1266,7 @@ export async function readBoundedJson(request, maxBytes = MAX_POST_BODY_BYTES) {
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    const chunk = value instanceof Uint8Array ? value : new TextEncoder().encode(String(value));
+    const chunk = value instanceof Uint8Array ? value : TEXT_ENCODER.encode(String(value));
     totalBytes += chunk.byteLength;
     if (totalBytes > maxBytes) {
       await reader.cancel().catch(() => {});
@@ -979,13 +1277,17 @@ export async function readBoundedJson(request, maxBytes = MAX_POST_BODY_BYTES) {
     chunks.push(chunk);
   }
 
+  if (chunks.length === 1) {
+    return JSON.parse(TEXT_DECODER.decode(chunks[0]));
+  }
+
   const merged = new Uint8Array(totalBytes);
   let offset = 0;
   for (const c of chunks) {
     merged.set(c, offset);
     offset += c.byteLength;
   }
-  return JSON.parse(new TextDecoder("utf-8").decode(merged));
+  return JSON.parse(TEXT_DECODER.decode(merged));
 }
 
 /**
@@ -1002,11 +1304,12 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
     return Response.json(
       {
         ok: true,
-        version: "7.0.0",
+        version: "7.1.0",
         service: "earth-orbit-lab",
         platform,
         kvBound: Boolean(env?.ORBIT_KV),
         hotCatalogWarm: Boolean(isolateCatalogSlot),
+        shareLruSize: isolateShareLru.size,
         colo: request.cf?.colo || "EDGE",
         country: request.cf?.country || "GLOBAL",
         timestamp: new Date().toISOString()
@@ -1016,46 +1319,23 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
   }
 
   if (url.pathname === "/api/openapi.json" && request.method === "GET") {
-    return Response.json(
-      {
-        openapi: "3.1.0",
-        info: {
-          title: "Earth Orbit Lab v7.0 Edge Astrodynamics, SDA Conjunction & KV API",
-          version: "7.0.0",
-          description:
-            "WGS-84 Keplerian/J2 orbital mechanics, Edelbaum electric spiral & impulsive Hohmann maneuvers, 24h SGP4 CPA conjunction screening, two-tier Isolate+KV satellite search with ETag/SWR, SHA-256 content-addressed mission snapshots, and dynamic SVG OG cards."
-        },
-        paths: {
-          "/api/health": { get: { summary: "Edge node health, ORBIT_KV & hot index status" } },
-          "/api/presets": { get: { summary: "Classical orbit presets and Chinese tracking stations" } },
-          "/api/tle": { get: { summary: "Fetch single (?catnr=) or batch (?catnrs=a,b,c) NORAD 2-line element sets" } },
-          "/api/satellites": { get: { summary: "O(1)-indexed bilingual fuzzy search across KV-cached CelesTrak satellites (ETag/304)" } },
-          "/api/conjunction": { post: { summary: "Screen 24h Closest Point of Approach (CPA) between two satellites" } },
-          "/api/share": {
-            get: { summary: "Load an immutable edge-cached mission snapshot by content-addressed short ID" },
-            post: { summary: "Sanitize & idempotently persist mission state in Cloudflare KV via SHA-256 short ID" }
-          },
-          "/api/og": { get: { summary: "Dynamic 1200x630 Edge SVG social preview card" } },
-          "/api/calculate": {
-            get: { summary: "Calculate full orbital state, drag & maneuver budget via query params" },
-            post: { summary: "Calculate full orbital state, drag & maneuver budget via streaming bounded JSON" }
-          }
-        }
-      },
-      { headers: TLE_HTTP_HEADERS }
-    );
+    if (request.headers.get("if-none-match") === OPENAPI_ETAG) {
+      return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag: OPENAPI_ETAG } });
+    }
+    return new Response(OPENAPI_BODY_BYTES, {
+      status: 200,
+      headers: { ...TLE_HTTP_HEADERS, etag: OPENAPI_ETAG }
+    });
   }
 
   if (url.pathname === "/api/presets" && request.method === "GET") {
-    return Response.json(
-      {
-        ok: true,
-        count: PRESET_ORBITS.length,
-        presets: PRESET_ORBITS,
-        groundStations: GROUND_STATIONS
-      },
-      { headers: TLE_HTTP_HEADERS }
-    );
+    if (request.headers.get("if-none-match") === PRESETS_ETAG) {
+      return new Response(null, { status: 304, headers: { ...TLE_HTTP_HEADERS, etag: PRESETS_ETAG } });
+    }
+    return new Response(PRESETS_BODY_BYTES, {
+      status: 200,
+      headers: { ...TLE_HTTP_HEADERS, etag: PRESETS_ETAG }
+    });
   }
 
   if (url.pathname === "/api/tle" && request.method === "GET") {
@@ -1071,11 +1351,11 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
   }
 
   if (url.pathname === "/api/share") {
-    return handleShareEndpoint(request, url, env);
+    return handleShareEndpoint(request, url, env, ctx);
   }
 
   if (url.pathname === "/api/og" && request.method === "GET") {
-    return handleOgCardEndpoint(url);
+    return handleOgCardEndpoint(request, url);
   }
 
   if (url.pathname === "/api/calculate") {
