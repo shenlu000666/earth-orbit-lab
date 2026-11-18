@@ -1904,6 +1904,51 @@ body.globe-pick-armed #orbitWebglCanvas {
   cursor: crosshair !important;
 }
 
+.rgt-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.rgt-custom-row .num-wrap input {
+  width: 48px;
+}
+
+.walker-cov-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.walker-cov-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.67rem;
+  color: var(--cyan-strong);
+}
+
+.walker-cov-head small {
+  color: var(--text-muted);
+  font-size: 0.62rem;
+}
+
+#walkerLatCanvas {
+  width: 100%;
+  height: 92px;
+  display: block;
+}
+
+.mobile-sheet-tabs {
+  display: none;
+}
+
 .edge-output {
   font-family: "JetBrains Mono", monospace;
   font-size: 0.68rem;
@@ -3101,10 +3146,12 @@ body.pure-horizon-temp .canvas-legend-3d {
 @media (max-width: 1180px) {
   .workspace {
     grid-template-columns: 1fr;
+    gap: 8px;
   }
 
   .main-stage {
     order: 1;
+    gap: 8px;
   }
 
   .controls-panel {
@@ -3116,6 +3163,87 @@ body.pure-horizon-temp .canvas-legend-3d {
   .viz-grid,
   .analysis-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  /* Pinned Top 3D Stage + Sticky Frosted Bottom-Sheet Switcher on Tablet & Mobile */
+  #vizCard3d {
+    position: sticky;
+    top: 48px;
+    z-index: 28;
+    padding: 7px 8px;
+  }
+
+  #vizCard3d #orbitWebglCanvas,
+  #vizCard3d #orbit3dCanvas {
+    height: 35vh;
+    min-height: 228px;
+    aspect-ratio: auto;
+  }
+
+  .mobile-sheet-tabs {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 8px 8px;
+    position: sticky;
+    top: calc(48px + 35vh + 42px);
+    z-index: 29;
+  }
+
+  .msheet-grabber {
+    width: 36px;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.38);
+  }
+
+  .msheet-btn-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .msheet-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .msheet-btn.active {
+    border-color: var(--border-bright);
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--text-heading);
+  }
+
+  body[data-msheet="console"] #vizCard2d,
+  body[data-msheet="console"] #bottomHudDock {
+    display: none !important;
+  }
+
+  body[data-msheet="map"] .controls-panel,
+  body[data-msheet="map"] #bottomHudDock {
+    display: none !important;
+  }
+
+  body[data-msheet="telemetry"] .controls-panel,
+  body[data-msheet="telemetry"] #vizCard2d {
+    display: none !important;
+  }
+
+  body[data-msheet="telemetry"] #analysisDrawerBody {
+    display: flex !important;
   }
 
   .kpi-strip {
@@ -3145,7 +3273,9 @@ body.pure-horizon-temp .canvas-legend-3d {
   .topbar-quick-icons,
   #eclipseBadge,
   #regimeBadge,
-  .cc-hotkey-hint {
+  .cc-hotkey-hint,
+  #vizCard3d .viz-title-block,
+  #vizCard3d .canvas-legend-3d .legend-items {
     display: none;
   }
 
@@ -3154,18 +3284,21 @@ body.pure-horizon-temp .canvas-legend-3d {
   }
 
   .workspace {
-    padding: 8px 10px;
-    gap: 10px;
+    padding: 6px 8px 24px;
+    gap: 8px;
   }
 
   #vizCard3d #orbitWebglCanvas,
   #vizCard3d #orbit3dCanvas {
-    height: 46vh;
-    min-height: 310px;
+    height: 34vh;
+    min-height: 215px;
     aspect-ratio: auto;
   }
 
-  .viz-header-3d .viz-title-block .hint,
+  .mobile-sheet-tabs {
+    top: calc(48px + 34vh + 34px);
+  }
+
   .speed-label {
     display: none;
   }

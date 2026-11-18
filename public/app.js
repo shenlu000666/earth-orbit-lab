@@ -24,7 +24,10 @@ import {
   generateWalkerConstellation,
   checkEarthLineOfSight,
   solveSunSyncInclination,
-  evaluateManeuverTrajectoryAt
+  evaluateManeuverTrajectoryAt,
+  solveRaanFromLocalTime,
+  solveRepeatGroundTrackOrbit,
+  computeRelativeTrajectoryLVLH
 } from "./orbit-engine.js";
 import { LIVE_TLE_SATELLITES, BILINGUAL_SAT_KEYWORDS } from "./tle-catalog.js";
 import {
@@ -54,6 +57,8 @@ import {
   normalizeCardVisibility,
   countActiveCards
 } from "./modules/cards-config.js";
+import { buildShareUrlFromState, buildEngineeringSnapshotFromState } from "./modules/url-snapshot.js";
+import { runWorkerJob, drawWalkerLatitudeChart } from "./modules/worker-client.js";
 
 function loadSavedCardVisibility() {
   try {
@@ -128,6 +133,11 @@ const state = {
   maneuverStageInfo: null,
   highlightedCpa: null,
   edgeCpaResults: [],
+  spaceWeather: "nominal", // "quiet" | "nominal" | "storm"
+  showLvlhRibbon: false,
+  lvlhRicTrack: null,
+  walkerLatCoverage: null,
+  mobileSheet: "console",
   sourceMode: "preset", // "preset" | "tle"
   activeTleRaw: "",
   activeTleName: "",
@@ -267,6 +277,9 @@ const els = {
   classicalElementsSection: document.getElementById("classicalElementsSection"),
   toggleCompactSlidersBtn: document.getElementById("toggleCompactSlidersBtn"),
   autoSsoIncBtn: document.getElementById("autoSsoIncBtn"),
+  rgtRevsInput: document.getElementById("rgtRevsInput"),
+  rgtDaysInput: document.getElementById("rgtDaysInput"),
+  solveRgtBtn: document.getElementById("solveRgtBtn"),
   lockBaselineBtn: document.getElementById("lockBaselineBtn"),
   lockBaselineLabel: document.getElementById("lockBaselineLabel"),
   baselineDiffBanner: document.getElementById("baselineDiffBanner"),
@@ -309,6 +322,10 @@ const els = {
   minElevation: document.getElementById("minElevation"),
   minElevationRange: document.getElementById("minElevationRange"),
   walkerSelect: document.getElementById("walkerSelect"),
+  walkerCoverageBox: document.getElementById("walkerCoverageBox"),
+  walkerCovSummary: document.getElementById("walkerCovSummary"),
+  walkerLatCanvas: document.getElementById("walkerLatCanvas"),
+  mobileSheetTabs: document.getElementById("mobileSheetTabs"),
   stationLiveReadout: document.getElementById("stationLiveReadout"),
   rfBandSelect: document.getElementById("rfBandSelect"),
   rfDopplerReadout: document.getElementById("rfDopplerReadout"),
@@ -368,6 +385,7 @@ const els = {
   toggleTrailBtn: document.getElementById("toggleTrailBtn"),
   toggleUmbraBtn: document.getElementById("toggleUmbraBtn"),
   toggleStationConeBtn: document.getElementById("toggleStationConeBtn"),
+  toggleLvlhBtn: document.getElementById("toggleLvlhBtn"),
   toggleGizmosBtn: document.getElementById("toggleGizmosBtn"),
   stepBack15Btn: document.getElementById("stepBack15Btn"),
   resetTimelineBtn: document.getElementById("resetTimelineBtn"),
@@ -493,6 +511,79 @@ import("./scene3d-webgl.js")
     setRenderEngineUI("canvas");
   });
 
+function applySpaceWeatherUI(wxMode, { recompute = true } = {}) {
+  state.spaceWeather = wxMode === "quiet" || wxMode === "storm" ? wxMode : "nominal";
+  document.querySelectorAll("[data-wx-mode]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.wxMode === state.spaceWeather);
+  });
+  if (recompute && state.orbitResult) {
+    recomputeAll({ commitValues: false, recomputePasses: false });
+    syncUrlWithState();
+  }
+}
+
+let walkerJobSeq = 0;
+function refreshWalkerCoverageAsync() {
+  if (!els.walkerCoverageBox || !state.orbitResult) return;
+  const wk = getActiveWalkerConfig();
+  if (!wk || wk.totalSats <= 1) {
+    state.walkerLatCoverage = null;
+    els.walkerCoverageBox.classList.add("hidden");
+    return;
+  }
+  els.walkerCoverageBox.classList.remove("hidden");
+  const seq = ++walkerJobSeq;
+  runWorkerJob("walkerLatCoverage", {
+    orbitResult: state.orbitResult,
+    walkerConfig: wk,
+    opts: { minElevationDeg: state.minElevationDeg, latStepDeg: 5 }
+  })
+    .then(cov => {
+      if (seq !== walkerJobSeq || !cov) return;
+      state.walkerLatCoverage = cov;
+      if (els.walkerCovSummary) {
+        setTextIfChanged(
+          els.walkerCovSummary,
+          `全球 1重 ${fmt(cov.global1FoldPct, 1)}% · 4重导航 ${fmt(cov.global4FoldPct, 1)}%`
+        );
+      }
+      drawWalkerLatitudeChart(els.walkerLatCanvas, prepareHiDPICanvas, {
+        theme: state.theme,
+        coverage: cov
+      });
+    })
+    .catch(() => {});
+}
+
+let lvlhCacheSig = "";
+function updateLvlhTrackIfNeeded(res, simUtcMs) {
+  if (!state.showLvlhRibbon || state.secondarySatIds.length === 0 || !res) {
+    state.lvlhRicTrack = null;
+    lvlhCacheSig = "";
+    return;
+  }
+  const secPool = getSecondaryCatalogPool();
+  const primarySec = secPool.get(state.secondarySatIds[0]);
+  if (!primarySec) {
+    state.lvlhRicTrack = null;
+    return;
+  }
+  const bucket = Math.floor(simUtcMs / 20000);
+  const sig = `${primarySec.id}:${bucket}:${Math.round(res.elements.semiMajorAxisKm)}:${res.elements.inclinationDeg.toFixed(2)}:${Math.round(res.elements.raanDeg)}`;
+  if (sig === lvlhCacheSig && state.lvlhRicTrack) return;
+  lvlhCacheSig = sig;
+  const rawTle = `${primarySec.name}\n${primarySec.line1}\n${primarySec.line2}`;
+  try {
+    state.lvlhRicTrack = computeRelativeTrajectoryLVLH(
+      res,
+      dtSec => propagateTLEToState(rawTle, new Date(simUtcMs + dtSec * 1000)).rEciKm,
+      { steps: 96, spanOrbits: 1.0 }
+    );
+  } catch {
+    state.lvlhRicTrack = null;
+  }
+}
+
 function applyThemeUI(theme) {
   state.theme = theme === "paper" ? "paper" : "dark";
   document.documentElement.dataset.theme = state.theme;
@@ -512,6 +603,12 @@ function applyThemeUI(theme) {
   drawGroundTrackMap();
   drawOrbitProfileChart();
   drawSkyplotView();
+  if (state.walkerLatCoverage) {
+    drawWalkerLatitudeChart(els.walkerLatCanvas, prepareHiDPICanvas, {
+      theme: state.theme,
+      coverage: state.walkerLatCoverage
+    });
+  }
 }
 
 function applyCompactSlidersUI(compact) {
@@ -1014,6 +1111,7 @@ function setupCanvasObservers() {
     ro.observe(els.groundTrackCanvas);
     ro.observe(els.orbitProfileCanvas);
     if (els.skyplotCanvas) ro.observe(els.skyplotCanvas);
+    if (els.walkerLatCanvas) ro.observe(els.walkerLatCanvas);
   }
 }
 
@@ -1125,7 +1223,8 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
     targetInclinationDeg: state.targetInclinationDeg,
     ispSec: state.ispSec,
     spacecraftMassKg: state.spacecraftMassKg,
-    thrustMN: state.thrustMN
+    thrustMN: state.thrustMN,
+    spaceWeather: state.spaceWeather
   });
   if (overrideVec) {
     res.instantaneous.rEciKm = overrideVec.rEciKm;
@@ -1150,6 +1249,9 @@ function stepOrSeekSimDelta(deltaSec, { refreshTrack = true, recomputePasses = f
   }
   if (recomputePasses) {
     recomputePassesAndRender();
+  }
+  if (state.walkerId !== "single") {
+    refreshWalkerCoverageAsync();
   }
   markDirty({ all: true });
   updateTelemetryUI(res);
@@ -1722,58 +1824,9 @@ function bindLogInput(numEl, rangeEl, key, { minVal, maxVal, hardMin = 80, digit
   numEl.addEventListener("blur", commitNumber);
 }
 
-// Complete URL State Serialization (including TLE source, station, custom station, Walker, Isp & theme)
+// Complete URL State Serialization & Engineering Snapshot Codec (delegated to `modules/url-snapshot.js`)
 function buildShareUrl() {
-  const url = new URL(window.location.href);
-  const p = url.searchParams;
-  p.set("src", state.sourceMode);
-  if (state.sourceMode === "tle" && state.activeCatnr) {
-    p.set("catnr", String(state.activeCatnr));
-  } else {
-    p.delete("catnr");
-  }
-
-  p.set("mode", state.mode);
-  if (state.mode === "kepler") {
-    p.set("a", fmt(state.semiMajorAxisKm, 2));
-    p.set("e", fmt(state.eccentricity, 5));
-    p.delete("hp");
-    p.delete("ha");
-  } else {
-    p.set("hp", String(Math.round(state.perigeeAltKm)));
-    p.set("ha", String(Math.round(state.apogeeAltKm)));
-    p.delete("a");
-    p.delete("e");
-  }
-  p.set("inc", fmt(state.inclinationDeg, 2));
-  p.set("raan", fmt(state.raanDeg, 1));
-  p.set("argp", fmt(state.argPerigeeDeg, 1));
-  p.set("nu", fmt(state.trueAnomalyDeg, 1));
-  p.set("target", String(Math.round(state.targetAltKm)));
-  p.set("tinc", fmt(state.targetInclinationDeg, 1));
-  p.set("isp", String(Math.round(state.ispSec)));
-  p.set("sta", state.stationId);
-  if (!state.stationEnabled) p.set("st_on", "0");
-  else p.delete("st_on");
-  const activeSta = getActiveStation();
-  if (state.stationId === "custom" || state.userStations.some(u => u.id === state.stationId)) {
-    p.set("clat", fmt(activeSta.latDeg, 2));
-    p.set("clon", fmt(activeSta.lonDeg, 2));
-  } else {
-    p.delete("clat");
-    p.delete("clon");
-  }
-  p.set("el", String(Math.round(state.minElevationDeg)));
-  if (state.walkerId !== "single") p.set("wk", state.walkerId);
-  else p.delete("wk");
-  if (state.theme === "paper") p.set("theme", "paper");
-  else p.delete("theme");
-  if (state.fxMode === "minimal") p.set("fx", "minimal");
-  else p.delete("fx");
-  const hiddenIds = WORKSPACE_CARDS.filter(c => !state.visibleCards[c.id]).map(c => c.id);
-  if (hiddenIds.length > 0) p.set("hide", hiddenIds.join(","));
-  else p.delete("hide");
-  return url.toString();
+  return buildShareUrlFromState(state, getActiveStation());
 }
 
 function syncUrlWithState() {
@@ -1843,6 +1896,9 @@ function loadStateFromUrl() {
   if (p.has("wk") && WALKER_PRESETS.some(w => w.id === p.get("wk"))) {
     state.walkerId = p.get("wk");
   }
+  if (p.get("wx") === "quiet" || p.get("wx") === "storm") {
+    applySpaceWeatherUI(p.get("wx"), { recompute: false });
+  }
 
   if (p.get("src") === "tle" && p.has("catnr")) {
     const catnr = readNum("catnr", 25544);
@@ -1899,47 +1955,7 @@ async function copyShareUrl() {
 }
 
 function buildEngineeringSnapshot() {
-  return {
-    v: 7,
-    theme: state.theme,
-    fxMode: state.fxMode,
-    layoutMode: state.layoutMode,
-    visibleCards: state.visibleCards,
-    tzMode: state.tzMode,
-    sourceMode: state.sourceMode,
-    activeTleRaw: state.activeTleRaw,
-    activeTleName: state.activeTleName,
-    activeCatnr: state.activeCatnr,
-    mode: state.mode,
-    activePresetId: state.activePresetId,
-    perigeeAltKm: state.perigeeAltKm,
-    apogeeAltKm: state.apogeeAltKm,
-    semiMajorAxisKm: state.semiMajorAxisKm,
-    eccentricity: state.eccentricity,
-    inclinationDeg: state.inclinationDeg,
-    raanDeg: state.raanDeg,
-    argPerigeeDeg: state.argPerigeeDeg,
-    trueAnomalyDeg: state.trueAnomalyDeg,
-    targetAltKm: state.targetAltKm,
-    targetInclinationDeg: state.targetInclinationDeg,
-    ispSec: state.ispSec,
-    spacecraftMassKg: state.spacecraftMassKg,
-    thrustMN: state.thrustMN,
-    stationEnabled: state.stationEnabled,
-    stationId: state.stationId,
-    customStation: state.customStation,
-    userStations: state.userStations,
-    networkStationIds: state.networkStationIds,
-    rfFreqMhz: state.rfFreqMhz,
-    cameraFrame: state.cameraFrame,
-    minElevationDeg: state.minElevationDeg,
-    walkerId: state.walkerId,
-    secondarySatIds: state.secondarySatIds,
-    customSecondarySats: state.customSecondarySats,
-    showSwathCorridor2d: state.showSwathCorridor2d,
-    epochUtcMs: state.epochUtcMs,
-    simElapsedSec: state.simElapsedSec
-  };
+  return buildEngineeringSnapshotFromState(state);
 }
 
 async function shareCloudSnapshot() {
@@ -1993,6 +2009,13 @@ async function hydrateCloudSnapshotIfPresent() {
       syncCardVisibilityUI();
     }
     if (snap.tzMode === "utc8" || snap.tzMode === "utc") state.tzMode = snap.tzMode;
+    if (snap.spaceWeather === "quiet" || snap.spaceWeather === "nominal" || snap.spaceWeather === "storm") {
+      applySpaceWeatherUI(snap.spaceWeather, { recompute: false });
+    }
+    if (typeof snap.showLvlhRibbon === "boolean") {
+      state.showLvlhRibbon = snap.showLvlhRibbon;
+      els.toggleLvlhBtn?.classList.toggle("active", state.showLvlhRibbon);
+    }
     if (typeof snap.stationEnabled === "boolean") state.stationEnabled = snap.stationEnabled;
     if (Array.isArray(snap.userStations) && snap.userStations.length > 0) {
       state.userStations = snap.userStations.slice(0, 12);
@@ -2214,6 +2237,48 @@ function setupControls() {
   bindLayerToggle(els.toggleUmbraBtn, "showUmbraCone");
   bindLayerToggle(els.toggleStationConeBtn, "showStationCone");
   bindLayerToggle(els.toggleGizmosBtn, "showAngleGizmos");
+
+  els.toggleLvlhBtn?.addEventListener("click", () => {
+    state.showLvlhRibbon = !state.showLvlhRibbon;
+    els.toggleLvlhBtn.classList.toggle("active", state.showLvlhRibbon);
+    if (state.showLvlhRibbon && state.secondarySatIds.length === 0) {
+      const autoSat =
+        LIVE_TLE_SATELLITES.find(s => Number(s.catnr) !== Number(state.activeCatnr)) || LIVE_TLE_SATELLITES[0];
+      if (autoSat) {
+        state.secondarySatIds.push(autoSat.id);
+        renderMultiSatChips();
+      }
+    }
+    lvlhCacheSig = "";
+    if (state.orbitResult) {
+      updateEnvironmentAtSimTime(state.orbitResult);
+      updateTelemetryUI(state.orbitResult);
+    }
+    markDirty({ view3d: true, map2d: true });
+    renderActive3DView();
+    syncUrlWithState();
+  });
+
+  // Mobile & Tablet Sticky Frosted Bottom-Sheet Switcher (`<= 1180px`)
+  els.mobileSheetTabs?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-msheet]");
+    if (!btn) return;
+    const sheet = btn.dataset.msheet;
+    state.mobileSheet = sheet;
+    document.body.dataset.msheet = sheet;
+    els.mobileSheetTabs.querySelectorAll("[data-msheet]").forEach(b => {
+      b.classList.toggle("active", b.dataset.msheet === sheet);
+    });
+    markDirty({ all: true });
+    requestAnimationFrame(() => {
+      if (sheet === "map") drawGroundTrackMap();
+      if (sheet === "telemetry") {
+        if (state.orbitResult) updateTelemetryUI(state.orbitResult);
+        drawOrbitProfileChart();
+        drawSkyplotView();
+      }
+    });
+  });
 
   // Ground Station Master ON/OFF & 2D Map Quick Layer Toggles
   syncStationToggleButtonsUI();
@@ -2736,6 +2801,82 @@ function setupControls() {
     });
   });
 
+  // V9.0: SSO Local Time (LTAN / LTDN) One-Click Solver (`10:30 AM` / `13:30 PM` / `06:00 Dawn-Dusk`)
+  document.querySelectorAll("[data-lt-node]").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const nodeType = chip.dataset.ltNode === "ltan" ? "ltan" : "ltdn";
+      const localHour = Number(chip.dataset.ltHour);
+      if (!Number.isFinite(localHour)) return;
+      detachManualModeFromTle();
+      const lt = solveRaanFromLocalTime({ utcMs: getSimUtcMs(), localHour, nodeType });
+      state.raanDeg = Number(lt.raanDeg.toFixed(2));
+
+      // Auto-lock SSO inclination if currently in LEO/SSO altitude range so orbital plane stays sun-locked!
+      const curEl = state.orbitResult?.elements;
+      const aTry = curEl ? curEl.semiMajorAxisKm : state.semiMajorAxisKm;
+      const eTry = curEl ? curEl.eccentricity : state.eccentricity;
+      const sso = solveSunSyncInclination({ semiMajorAxisKm: aTry, eccentricity: eTry });
+      if (sso.feasible && !state.orbitResult?.perturbations?.isSunSync) {
+        state.inclinationDeg = Number(sso.inclinationDeg.toFixed(2));
+      }
+      if (els.presetDesc) {
+        const hh = String(Math.floor(localHour)).padStart(2, "0");
+        const mm = String(Math.round((localHour % 1) * 60)).padStart(2, "0");
+        els.presetDesc.textContent = `已按当前太阳赤经 (${fmt(lt.sunRaDeg, 1)}°) 锁定 ${nodeType.toUpperCase()} ${hh}:${mm} 地方时轨道面：Ω = ${fmt(state.raanDeg, 1)}°。`;
+      }
+      recomputeAll({ commitValues: true, recomputePasses: true });
+      syncInputsFromState();
+      syncUrlWithState();
+    });
+  });
+
+  // V9.0: Exact J2-Coupled Repeat Ground-Track (D-Day N-Rev) Solver
+  const runRgtSolve = (revsN, daysD) => {
+    const sol = solveRepeatGroundTrackOrbit({
+      revsN,
+      daysD,
+      eccentricity: 0,
+      sunSync: true,
+      inclinationDeg: state.inclinationDeg
+    });
+    if (!sol.feasible) {
+      if (els.presetDesc) els.presetDesc.textContent = sol.reason || "该圈天比无物理可行回归圆轨道";
+      return;
+    }
+    detachManualModeFromTle();
+    setModeUI("altitudes");
+    state.perigeeAltKm = Number(sol.perigeeAltKm.toFixed(2));
+    state.apogeeAltKm = Number(sol.apogeeAltKm.toFixed(2));
+    state.inclinationDeg = Number(sol.inclinationDeg.toFixed(2));
+    if (els.rgtRevsInput) els.rgtRevsInput.value = String(sol.revsN);
+    if (els.rgtDaysInput) els.rgtDaysInput.value = String(sol.daysD);
+    if (els.presetDesc) {
+      els.presetDesc.textContent = `已反解 ${sol.daysD} 天 ${sol.revsN} 圈严格闭合回归圆轨：h = ${fmt(sol.altitudeKm, 2)} km，i = ${fmt(sol.inclinationDeg, 2)}°${sol.isSunSync ? " (SSO)" : ""}。`;
+    }
+    recomputeAll({ commitValues: true, recomputePasses: true });
+    syncInputsFromState();
+    syncUrlWithState();
+    if (webglCtrl) webglCtrl.resetCamera(state.orbitResult, state.showTransfer3d);
+  };
+
+  document.querySelectorAll("[data-rgt-preset]").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const [nStr, dStr] = String(chip.dataset.rgtPreset || "").split("/");
+      runRgtSolve(Number(nStr), Number(dStr));
+    });
+  });
+
+  els.solveRgtBtn?.addEventListener("click", () => {
+    runRgtSolve(Number(els.rgtRevsInput?.value || 43), Number(els.rgtDaysInput?.value || 3));
+  });
+
+  // V9.0: 3-Tier Space Weather Thermospheric Drag Selector
+  document.querySelectorAll("[data-wx-mode]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      applySpaceWeatherUI(btn.dataset.wxMode);
+    });
+  });
+
   document.querySelectorAll("[data-alt-snap]").forEach(chip => {
     chip.addEventListener("click", () => {
       const snapAlt = Number(chip.dataset.altSnap);
@@ -2882,6 +3023,7 @@ function setupControls() {
   els.walkerSelect.addEventListener("change", e => {
     state.walkerId = e.target.value;
     recomputeAll({ commitValues: false, recomputePasses: false });
+    refreshWalkerCoverageAsync();
     syncUrlWithState();
   });
 
@@ -3296,6 +3438,24 @@ function setupCommandPalette() {
   let satTimer = null;
 
   const getBaseCommands = () => [
+    {
+      title: "锁定 06:00 晨昏分界线太阳同步轨道面 (SAR 雷达星全圈永昼零地影)",
+      tag: "LTAN 06:00",
+      keywords: "ltan dawn dusk 晨昏 06:00 永昼 零地影 sar",
+      run: () => document.querySelector('[data-lt-node="ltan"][data-lt-hour="6"]')?.click()
+    },
+    {
+      title: "锁定 10:30 AM 经典上午光学遥感降交点地方时 (LTDN 10:30)",
+      tag: "LTDN 10:30",
+      keywords: "ltdn 10:30 上午 遥感 地方时",
+      run: () => document.querySelector('[data-lt-node="ltdn"][data-lt-hour="10.5"]')?.click()
+    },
+    {
+      title: "反解 16 天 233 圈严格回归太阳同步轨道 (Landsat 标准闭合网格)",
+      tag: "RGT 233/16",
+      keywords: "repeat ground track rgt 回归 233 16 landsat 闭合",
+      run: () => document.querySelector('[data-rgt-preset="233/16"]')?.click()
+    },
     {
       title: "解析反算并锁定 J₂ 太阳同步轨道倾角 (SSO +0.9856°/d)",
       tag: "SSO SOLVER",
@@ -3756,11 +3916,14 @@ function updateEnvironmentAtSimTime(res) {
       }
     }
     state.secondarySatellites = secList;
-  } else if (state.secondarySatellites.length > 0) {
+    updateLvlhTrackIfNeeded(res, simUtcMs);
+  } else if (state.secondarySatellites.length > 0 || state.lvlhRicTrack) {
     state.secondarySatellites = [];
+    state.lvlhRicTrack = null;
   }
 }
 
+let netCovSeq = 0;
 function recomputePassesAndRender() {
   if (!state.orbitResult) return;
   if (!state.stationEnabled) {
@@ -3790,20 +3953,25 @@ function recomputePassesAndRender() {
 
   const netStations = getActiveNetworkStations();
   if (netStations.length > 1) {
-    state.networkCoverage =
-      state.sourceMode === "tle" && state.activeTleRaw
-        ? evaluateTLEGroundNetworkCoverage(state.activeTleRaw, netStations, {
-            startUtcMs: simMs,
-            hours: 24,
-            minElevationDeg: state.minElevationDeg,
-            stepSec: 60
-          })
-        : evaluateGroundNetworkCoverage(state.orbitResult, netStations, {
-            startUtcMs: simMs,
-            hours: 24,
-            minElevationDeg: state.minElevationDeg,
-            stepSec: 60
-          });
+    const seq = ++netCovSeq;
+    runWorkerJob("networkCoverage", {
+      isTle: state.sourceMode === "tle" && Boolean(state.activeTleRaw),
+      activeTleRaw: state.activeTleRaw,
+      orbitResult: state.orbitResult,
+      stations: netStations,
+      opts: {
+        startUtcMs: simMs,
+        hours: 24,
+        minElevationDeg: state.minElevationDeg,
+        stepSec: 60
+      }
+    })
+      .then(cov => {
+        if (seq !== netCovSeq) return;
+        state.networkCoverage = cov;
+        if (state.orbitResult) updateTelemetryUI(state.orbitResult);
+      })
+      .catch(() => {});
   } else {
     state.networkCoverage = null;
   }
@@ -3879,7 +4047,8 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
     targetInclinationDeg: state.targetInclinationDeg,
     ispSec: state.ispSec,
     spacecraftMassKg: state.spacecraftMassKg,
-    thrustMN: state.thrustMN
+    thrustMN: state.thrustMN,
+    spaceWeather: state.spaceWeather
   });
 
   if (overrideStateVec) {
@@ -3910,6 +4079,9 @@ function recomputeAll({ commitValues = true, recomputePasses = false, overrideSt
 
   if (recomputePasses) {
     recomputePassesAndRender();
+  }
+  if (state.walkerId !== "single") {
+    refreshWalkerCoverageAsync();
   }
   markDirty({ all: true });
   updateTelemetryUI(res);
@@ -4145,6 +4317,12 @@ function updateTelemetryUI(res) {
     }
   }
 
+  const wxLabel =
+    drag.spaceWeather === "storm"
+      ? ` [磁暴 ×${fmt(drag.weatherMultiplier || 1, 1)}]`
+      : drag.spaceWeather === "quiet"
+      ? ` [宁静 ×${fmt(drag.weatherMultiplier || 1, 2)}]`
+      : "";
   const decayText = drag.negligible
     ? "≈ 0 m/d (超高轨无阻力)"
     : `-${fmt(drag.decayMetersPerDay, 2)} m/d (年维持 ${fmt(drag.stationkeepingMpsPerYear, 2)} m/s)`;
@@ -4152,7 +4330,10 @@ function updateTelemetryUI(res) {
   const consoleVisible = state.visibleCards.console && (state.layoutMode === "split" || !state.leftDrawerCollapsed);
   if (consoleVisible && state.workbenchTab === "maneuver") {
     renderKV(els.dragSummaryList, [
-      ["近地点大气密度 ρ(h_p)", drag.densityPerigeeKgM3 > 0 ? `${drag.densityPerigeeKgM3.toExponential(2)} kg/m³` : "< 10⁻¹⁶ kg/m³"],
+      [
+        `近地点大气密度 ρ(h_p)${wxLabel}`,
+        drag.densityPerigeeKgM3 > 0 ? `${drag.densityPerigeeKgM3.toExponential(2)} kg/m³` : "< 10⁻¹⁶ kg/m³"
+      ],
       ["半长轴自然衰减率 da/dt", decayText],
       ["无控自然在轨寿命预估", drag.lifetimeLabel]
     ]);
@@ -4254,7 +4435,8 @@ function renderActive3DView() {
       secondarySatellites: state.secondarySatellites,
       ghostEciKm: state.hoverProfileSample?.rEciKm || null,
       maneuverBurning: Boolean(state.maneuverDemoActive && state.maneuverStageInfo?.burning),
-      cpaMissSegment
+      cpaMissSegment,
+      lvlhRicTrack: state.showLvlhRibbon ? state.lvlhRicTrack : null
     });
   }
   drawFallbackCanvas3D();
@@ -4536,7 +4718,8 @@ function animate(nowMs) {
       targetInclinationDeg: state.targetInclinationDeg,
       ispSec: state.ispSec,
       spacecraftMassKg: state.spacecraftMassKg,
-      thrustMN: state.thrustMN
+      thrustMN: state.thrustMN,
+      spaceWeather: state.spaceWeather
     });
     if (overrideVec) {
       res.instantaneous.rEciKm = overrideVec.rEciKm;
@@ -4641,7 +4824,8 @@ async function verifyWithEdgeApi() {
         targetInclinationDeg: state.targetInclinationDeg,
         ispSec: state.ispSec,
         spacecraftMassKg: state.spacecraftMassKg,
-        thrustMN: state.thrustMN
+        thrustMN: state.thrustMN,
+        spaceWeather: state.spaceWeather
       })
     });
     const data = await resp.json();
@@ -4702,56 +4886,21 @@ async function runEdgeConjunctionScreen() {
     results = data.results;
     sourceTag = `${data.colo || "EDGE"} · 库容 ${data.catalogSize || results.length} 星`;
   } catch {
-    // Resilient offline local fallback screening against curated + custom satellites
-    sourceTag = "本地离线引擎";
-    const el = state.orbitResult.elements;
-    const kin = state.orbitResult.kinematics;
-    const pert = state.orbitResult.perturbations;
-    const incRad = el.inclinationDeg * DEG2RAD;
-    const raan0 = el.raanDeg * DEG2RAD;
-    const argp0 = el.argPerigeeDeg * DEG2RAD;
-    const M0 = el.meanAnomalyDeg * DEG2RAD;
-    const raanDot = (pert.nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
-    const argpDot = (pert.apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
-
-    const evalPrimaryStateAt = dtSec => {
-      if (state.sourceMode === "tle" && state.activeTleRaw) {
-        const st = propagateTLEToState(state.activeTleRaw, new Date(simUtcMs + dtSec * 1000));
-        return { rEciKm: st.rEciKm, vEciKmS: st.vEciKmS };
-      }
-      const M = M0 + kin.meanMotionRadPerSec * dtSec;
-      const E = solveKepler(M, el.eccentricity);
-      const nuRad = trueFromEccentric(E, el.eccentricity);
-      const kv = keplerianToECI({
-        aKm: el.semiMajorAxisKm,
-        e: el.eccentricity,
-        incRad,
-        raanRad: raan0 + raanDot * dtSec,
-        argPerigeeRad: argp0 + argpDot * dtSec,
-        nuRad
+    // Resilient offline fallback offloaded to Background Web Worker!
+    sourceTag = "本地 Worker 离线引擎";
+    try {
+      results = await runWorkerJob("offlineCpaScreen", {
+        isTle: state.sourceMode === "tle" && Boolean(state.activeTleRaw),
+        activeTleRaw: state.activeTleRaw,
+        activeCatnr: state.activeCatnr,
+        orbitResult: state.orbitResult,
+        candidates: Array.from(secPool.values()),
+        startUtcMs: simUtcMs,
+        hours: 48
       });
-      return { rEciKm: kv.rEci, vEciKmS: kv.vEci };
-    };
-
-    for (const sat of secPool.values()) {
-      if (state.sourceMode === "tle" && Number(sat.catnr) === Number(state.activeCatnr)) continue;
-      try {
-        const cpa = findClosestApproach({
-          evalPrimaryStateAt,
-          secondaryTleRaw: `${sat.name}\n${sat.line1}\n${sat.line2}`,
-          startUtcMs: simUtcMs,
-          hours: 48,
-          coarseStepSec: 120
-        });
-        if (cpa && cpa.minRangeKm > 0.001) {
-          results.push({ catnr: sat.catnr, name: sat.name, line1: sat.line1, line2: sat.line2, ...cpa });
-        }
-      } catch {
-        // Ignore
-      }
+    } catch {
+      results = [];
     }
-    results.sort((a, b) => a.minRangeKm - b.minRangeKm);
-    results = results.slice(0, 6);
   }
 
   state.edgeCpaResults = results;

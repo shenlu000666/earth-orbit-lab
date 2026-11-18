@@ -27,8 +27,13 @@ import {
   generatePassCalendarICS,
   checkEarthLineOfSight,
   solveSunSyncInclination,
-  evaluateManeuverTrajectoryAt
+  evaluateManeuverTrajectoryAt,
+  solveRaanFromLocalTime,
+  solveRepeatGroundTrackOrbit,
+  evaluateWalkerLatitudeCoverage,
+  computeRelativeTrajectoryLVLH
 } from "../public/orbit-engine.js";
+import { executeAstrodynamicsJob } from "../public/orbit-worker.js";
 import { LIVE_TLE_SATELLITES } from "../public/tle-catalog.js";
 import {
   propagateTLEToState,
@@ -347,7 +352,7 @@ test("V3-P2: Cloudflare KV satellite catalog bilingual search, short-link snapsh
   });
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, "8.0.0");
+  assert.equal(healthJson.version, "9.0.0");
   assert.equal(healthJson.kvBound, true);
 
   // Bilingual fuzzy search ("天和") hits KV catalog & expands to CSS / 48274
@@ -620,7 +625,7 @@ test("V5: Zero-emoji aerospace labels/icons, cross-view 3D/2D holographic ghost 
     },
     station: GROUND_STATIONS[0]
   });
-  assert.ok(v5Svg.includes("Earth Orbit Lab v7.0"));
+  assert.ok(v5Svg.includes("Earth Orbit Lab v9.0"));
 });
 
 test("V6: Two-tier hot catalog index + ETag/304, streaming 413 guard, SHA-256 idempotent immutable share, batch TLE & 24h CPA conjunction API", async () => {
@@ -1106,4 +1111,110 @@ test("V8.0: Analytical SSO solver, 3-stage maneuver flight playback, batch 48h E
 
   const webgl = readFileSync("public/scene3d-webgl.js", "utf8");
   assert.ok(webgl.includes("pickGlobeLatLonAtClientXY"), "3D globe direct station raycast must be exported");
+});
+
+test("V9.0: LTAN/LTDN terminator solver, J2 repeat ground-track solver, space-weather drag, Walker latitude coverage, LVLH & Worker", async () => {
+  // 1) Dawn-Dusk LTAN 06:00 SSO orbit rides the solar terminator with 0.0 min Earth umbra shadow at equinox!
+  const equinoxUtc = Date.UTC(2026, 2, 20, 12, 0, 0);
+  const ltDawn = solveRaanFromLocalTime({ utcMs: equinoxUtc, localHour: 6.0, nodeType: "ltan" });
+  assert.equal(ltDawn.ltanHours, 6);
+  assert.equal(ltDawn.ltdnHours, 18);
+  const sso600 = solveSunSyncInclination({ semiMajorAxisKm: EARTH.R_EQ + 600, eccentricity: 0 });
+  const dawnOrb = calculateOrbit({
+    mode: "altitudes",
+    perigeeAltKm: 600,
+    apogeeAltKm: 600,
+    inclinationDeg: sso600.inclinationDeg,
+    raanDeg: ltDawn.raanDeg
+  });
+  const sunEq = computeSunPositionECI(equinoxUtc);
+  const profDawn = sampleOrbitProfile(dawnOrb, sunEq.rSunEciKm, 120, 0);
+  assert.equal(profDawn.exactEclipseMin, 0, "Dawn-Dusk LTAN 06:00 SSO must ride terminator with 0% umbra");
+
+  const ltMorning = solveRaanFromLocalTime({ utcMs: equinoxUtc, localHour: 10.5, nodeType: "ltdn" });
+  assert.equal(ltMorning.ltdnHours, 10.5);
+  assert.equal(ltMorning.ltanHours, 22.5);
+
+  // 2) Exact J2-coupled Repeat Ground-Track Solver (NASA WRS-2 Landsat 233 revs / 16 days: a = 7077.72 km)
+  const rgtLandsat = solveRepeatGroundTrackOrbit({ revsN: 233, daysD: 16, eccentricity: 0, sunSync: true });
+  assert.equal(rgtLandsat.feasible, true);
+  assert.equal(rgtLandsat.isSunSync, true);
+  assert.ok(
+    Math.abs(rgtLandsat.semiMajorAxisKm - 7077.72) < 0.5,
+    `Expected NASA WRS-2 semi-major axis ~7077.72 km, got ${rgtLandsat.semiMajorAxisKm}`
+  );
+  assert.ok(rgtLandsat.meanSphereAltKm > 705 && rgtLandsat.meanSphereAltKm < 708);
+
+  const rgt15 = solveRepeatGroundTrackOrbit({ revsN: 15, daysD: 1, eccentricity: 0, sunSync: true });
+  assert.equal(rgt15.feasible, true);
+  assert.ok(rgt15.altitudeKm > 560 && rgt15.altitudeKm < 575, `Expected ~567 km 15/1 RGT, got ${rgt15.altitudeKm}`);
+
+  // 3) 3-Tier Space Weather Thermospheric Drag (`quiet` < `nominal` < `storm` with >4.5x storm surge at 420 km)
+  const quietOrb = calculateOrbit({ mode: "altitudes", perigeeAltKm: 420, apogeeAltKm: 420, spaceWeather: "quiet" });
+  const nomOrb = calculateOrbit({ mode: "altitudes", perigeeAltKm: 420, apogeeAltKm: 420, spaceWeather: "nominal" });
+  const stormOrb = calculateOrbit({ mode: "altitudes", perigeeAltKm: 420, apogeeAltKm: 420, spaceWeather: "storm" });
+  assert.ok(quietOrb.drag.decayMetersPerDay < nomOrb.drag.decayMetersPerDay * 0.5);
+  assert.ok(stormOrb.drag.decayMetersPerDay > nomOrb.drag.decayMetersPerDay * 4.5);
+
+  const edgeStormRes = await (
+    await handleApiRequest(new Request("https://earth-orbit-lab.pages.dev/api/calculate?hp=420&ha=420&spaceWeather=storm"))
+  ).json();
+  assert.equal(edgeStormRes.ok, true);
+  assert.equal(edgeStormRes.result.drag.spaceWeather, "storm");
+
+  // 4) Walker-Delta 24/3/1 MEO Global Latitude Coverage & Worker Pipeline
+  const meoNav = calculateOrbit({ mode: "altitudes", perigeeAltKm: 21528, apogeeAltKm: 21528, inclinationDeg: 55 });
+  const walkerCov = executeAstrodynamicsJob("walkerLatCoverage", {
+    orbitResult: meoNav,
+    walkerConfig: { totalSats: 24, planes: 3, phasing: 1 },
+    opts: { minElevationDeg: 10, latStepDeg: 10 }
+  });
+  assert.equal(walkerCov.totalSats, 24);
+  assert.ok(walkerCov.global1FoldPct > 99.9);
+  assert.ok(walkerCov.global4FoldPct > 95.0, `Expected >95% global 4-fold GNSS coverage, got ${walkerCov.global4FoldPct}`);
+
+  // 5) Hill / Clohessy-Wiltshire 2:1 Relative Motion Ellipse in LVLH R-I-C Frame
+  const chief = calculateOrbit({
+    mode: "kepler",
+    semiMajorAxisKm: 6878,
+    eccentricity: 0,
+    inclinationDeg: 51.6,
+    raanDeg: 30,
+    argPerigeeDeg: 0,
+    trueAnomalyDeg: 0
+  });
+  const nChief = chief.kinematics.meanMotionRadPerSec;
+  const raanDotChief = (chief.perturbations.nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDotChief = (chief.perturbations.apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const eDep = 0.001; // ~6.88 km radial amplitude -> ~13.76 km in-track 2:1 natural fly-around ellipse!
+  const ricLoop = computeRelativeTrajectoryLVLH(
+    chief,
+    dtSec => {
+      const M = nChief * dtSec;
+      const E = solveKepler(M, eDep);
+      const nu = trueFromEccentric(E, eDep);
+      return keplerianToECI({
+        aKm: 6878,
+        e: eDep,
+        incRad: 51.6 * DEG2RAD,
+        raanRad: 30 * DEG2RAD + raanDotChief * dtSec,
+        argPerigeeRad: argpDotChief * dtSec,
+        nuRad: nu
+      }).rEci;
+    },
+    { steps: 64, spanOrbits: 1.0 }
+  );
+  const maxR = Math.max(...ricLoop.map(p => Math.abs(p[0])));
+  const maxI = Math.max(...ricLoop.map(p => Math.abs(p[1])));
+  assert.ok(Math.abs(maxI / maxR - 2.0) < 0.05, `CW natural fly-around must satisfy 2:1 I/R ratio, got ${maxI / maxR}`);
+
+  // 6) PWA manifest, Worker bundle & Mobile Bottom-Sheet DOM parity
+  const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8"));
+  assert.ok(manifest.name.includes("v9.0"));
+  const swSrc = readFileSync("public/sw.js", "utf8");
+  assert.ok(swSrc.includes("earth-orbit-lab-v9.0.0") && swSrc.includes("/dist/orbit-worker.js"));
+  const html = readFileSync("public/index.html", "utf8");
+  assert.ok(html.includes('id="mobileSheetTabs"'));
+  assert.ok(html.includes('id="rgtSolverDetails"'));
+  assert.ok(html.includes('id="toggleLvlhBtn"'));
 });

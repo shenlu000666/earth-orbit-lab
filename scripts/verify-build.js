@@ -57,9 +57,9 @@ writeFileSync(
   "utf8"
 );
 
-// 4) Build code-split, minified frontend bundle with content-hashed lazy WebGL chunks!
+// 4) Build code-split, minified frontend + Web Worker bundles with shared ESM chunks!
 await esbuild.build({
-  entryPoints: ["public/app.js"],
+  entryPoints: ["public/app.js", "public/orbit-worker.js"],
   outdir: "public/dist",
   bundle: true,
   splitting: true,
@@ -78,8 +78,12 @@ const requiredFiles = [
   "public/fonts/jetbrains-mono-latin.woff2",
   "public/modules/icons.js",
   "public/modules/cards-config.js",
+  "public/modules/url-snapshot.js",
+  "public/modules/worker-client.js",
   "public/app.js",
+  "public/orbit-worker.js",
   "public/dist/app.js",
+  "public/dist/orbit-worker.js",
   "public/orbit-engine.js",
   "public/tle-catalog.js",
   "public/tle-propagator.js",

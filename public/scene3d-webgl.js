@@ -1123,6 +1123,22 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
   const tmpCpaAVec = new THREE.Vector3();
   const tmpCpaBVec = new THREE.Vector3();
 
+  // V9.0: Hill / Clohessy-Wiltshire LVLH Relative Motion Corridor (zero-GC pre-allocated buffer)
+  const MAX_LVLH_PTS = 128;
+  const lvlhPosBuffer = new Float32Array(MAX_LVLH_PTS * 3);
+  const lvlhPosAttr = new THREE.Float32BufferAttribute(lvlhPosBuffer, 3);
+  lvlhPosAttr.setUsage(THREE.DynamicDrawUsage);
+  const lvlhGeom = new THREE.BufferGeometry();
+  lvlhGeom.setAttribute("position", lvlhPosAttr);
+  lvlhGeom.setDrawRange(0, 0);
+  const lvlhTrackLine = new THREE.Line(
+    lvlhGeom,
+    new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.9 })
+  );
+  lvlhTrackLine.frustumCulled = false;
+  lvlhTrackLine.visible = false;
+  scene.add(lvlhTrackLine);
+
   // V5-P2: 3D Raycaster & Smooth 650ms Cubic-Out Camera Fly-To State
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -1682,7 +1698,8 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       secondarySatellites = [],
       ghostEciKm = null,
       maneuverBurning = false,
-      cpaMissSegment = null
+      cpaMissSegment = null,
+      lvlhRicTrack = null
     } = frameArgs || {};
     if (!orbitResult) return false;
     resizeIfNeeded();
@@ -1804,6 +1821,27 @@ export function createOrbitWebGLController(canvas, { onInvalidate = null } = {})
       wingsMesh.rotation.x = Math.atan2(tmpSunLocal.z, tmpSunLocal.y);
     } else {
       satGroup.lookAt(0, 0, 0);
+    }
+
+    // V9.0: Render Hill / Clohessy-Wiltshire LVLH Relative Motion Corridor around Primary Spacecraft
+    if (Array.isArray(lvlhRicTrack) && lvlhRicTrack.length > 1 && tmpLvlhX.lengthSq() > 1e-8) {
+      const count = Math.min(MAX_LVLH_PTS, lvlhRicTrack.length);
+      for (let i = 0; i < count; i++) {
+        const [dR, dI, dC] = lvlhRicTrack[i];
+        const rScene = dR / R_EQ;
+        const iScene = dI / R_EQ;
+        const cScene = dC / R_EQ;
+        const off = i * 3;
+        // +Radial = -tmpLvlhZ, +In-track = +tmpLvlhY, +Cross-track = +tmpLvlhX
+        lvlhPosBuffer[off] = satVec.x - rScene * tmpLvlhZ.x + iScene * tmpLvlhY.x + cScene * tmpLvlhX.x;
+        lvlhPosBuffer[off + 1] = satVec.y - rScene * tmpLvlhZ.y + iScene * tmpLvlhY.y + cScene * tmpLvlhX.y;
+        lvlhPosBuffer[off + 2] = satVec.z - rScene * tmpLvlhZ.z + iScene * tmpLvlhY.z + cScene * tmpLvlhX.z;
+      }
+      lvlhPosAttr.needsUpdate = true;
+      lvlhGeom.setDrawRange(0, count);
+      lvlhTrackLine.visible = true;
+    } else {
+      lvlhTrackLine.visible = false;
     }
 
     // Dynamic True Anomaly ν Gizmo Arc

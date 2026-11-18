@@ -1,9 +1,10 @@
-const CACHE_NAME = "earth-orbit-lab-v8.0.0";
+const CACHE_NAME = "earth-orbit-lab-v9.0.0";
 const CORE_SHELL = [
   "/",
   "/index.html",
   "/styles.css",
   "/dist/app.js",
+  "/dist/orbit-worker.js",
   "/fonts/space-grotesk-latin.woff2",
   "/fonts/jetbrains-mono-latin.woff2",
   "/favicon.svg",
@@ -49,6 +50,24 @@ self.addEventListener("fetch", event => {
             return resp;
           })
       )
+    );
+    return;
+  }
+
+  // Offline-capable Satellite Catalog & TLE Cache -> Network First with last-known catalog fallback
+  if (url.pathname === "/api/satellites" || url.pathname === "/api/tle") {
+    event.respondWith(
+      fetch(req)
+        .then(resp => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then(c => c.put(req, copy));
+          }
+          return resp;
+        })
+        .catch(() =>
+          caches.match(req).then(exact => exact || caches.match("/api/satellites?q=&limit=40"))
+        )
     );
     return;
   }

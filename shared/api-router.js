@@ -1509,7 +1509,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
       Response.json(
         {
           ok: true,
-          version: "8.0.0",
+          version: "9.0.0",
           service: "earth-orbit-lab",
           platform,
           kvBound: Boolean(env?.ORBIT_KV),
@@ -1575,7 +1575,7 @@ export async function handleApiRequest(request, { platform = "Cloudflare Edge", 
         params = await readBoundedJson(request);
       } else if (request.method === "GET") {
         for (const [k, v] of url.searchParams.entries()) {
-          params[k] = k === "mode" || k === "propulsionMode" ? v : Number(v);
+          params[k] = k === "mode" || k === "propulsionMode" || k === "spaceWeather" ? v : Number(v);
         }
       } else {
         return Response.json(

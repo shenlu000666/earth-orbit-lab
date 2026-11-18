@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#03060d" />
   <meta
     name="description"
-    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v8.0）：极简无遮挡空间 HUD、液态玻璃与沉浸光感双引擎、SSO 倾角解析反算、三阶段动态变轨飞行演示、48h 边缘碰撞预警筛查。"
+    content="地球卫星轨道计算与测控可视化座舱（Earth Orbit Lab v9.0）：液态玻璃与极简双引擎、SSO/LTAN地方时与严格回归轨道反解、空间天气三档阻力、LVLH相对伴飞与48h碰撞预警。"
   />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="EARTH ORBIT LAB v8.0 · 地球卫星轨道与空间态势座舱" />
+  <meta property="og:title" content="EARTH ORBIT LAB v9.0 · 地球卫星轨道与空间态势座舱" />
   <meta
     property="og:description"
-    content="液态玻璃与极简双引擎 · 10 卡自由编排 · SSO 反算与动态变轨飞行 · 48h 边缘 CPA 碰撞筛查。"
+    content="液态玻璃与极简双引擎 · SSO地方时/回归轨反解 · LVLH伴飞与Walker覆盖率 · 48h边缘CPA筛查。"
   />
   <meta property="og:image" content="https://earth-orbit-lab.pages.dev/api/og" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -23,9 +23,9 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>EARTH ORBIT LAB · 地球卫星轨道与测控态势座舱</title>
-  <link rel="stylesheet" href="/styles.css?v=8.0.0" />
+  <link rel="stylesheet" href="/styles.css?v=9.0.0" />
 </head>
-<body data-layout="hud" data-fx="liquid">
+<body data-layout="hud" data-fx="liquid" data-msheet="console">
   <!-- Precision Monoline Aerospace SVG Icon Sprite Sheet (Zero System Emojis) -->
   <svg class="svg-sprite" aria-hidden="true">
     <defs>
@@ -178,7 +178,7 @@
         <div class="brand-title-row">
           <span class="mission-code">EARTH ORBIT LAB</span>
           <h1>地球卫星轨道与测控座舱</h1>
-          <span class="version-tag">v8.0</span>
+          <span class="version-tag">v9.0</span>
         </div>
       </div>
       <button
@@ -600,6 +600,32 @@
               <button type="button" class="chip-btn" data-alt-snap="20180">MEO 20180</button>
               <button type="button" class="chip-btn" data-alt-snap="35786">GEO 35786</button>
             </div>
+
+            <details id="rgtSolverDetails" class="custom-station-box">
+              <summary>
+                <svg class="ico"><use href="#i-orbit"></use></svg>
+                <span>严格回归轨道反解器 (D 天 N 圈闭合星下点网格)</span>
+              </summary>
+              <div class="custom-station-form">
+                <div class="anchor-chips">
+                  <button type="button" class="chip-btn chip-accent" data-rgt-preset="15/1">1天15圈 · 快响</button>
+                  <button type="button" class="chip-btn" data-rgt-preset="43/3">3天43圈 · 详查</button>
+                  <button type="button" class="chip-btn" data-rgt-preset="233/16">16天233圈 · Landsat</button>
+                </div>
+                <div class="rgt-custom-row">
+                  <div class="num-wrap">
+                    <input type="number" id="rgtRevsInput" min="1" max="500" step="1" value="43" aria-label="回归总圈数 N" />
+                    <span>圈</span>
+                  </div>
+                  <span class="hint">/</span>
+                  <div class="num-wrap">
+                    <input type="number" id="rgtDaysInput" min="1" max="60" step="1" value="3" aria-label="回归周期天数 D" />
+                    <span>天</span>
+                  </div>
+                  <button type="button" id="solveRgtBtn" class="btn-small active">反解高度与SSO</button>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- Mode: Kepler a & e -->
@@ -672,6 +698,35 @@
                 </div>
               </div>
               <input type="range" id="raanRange" min="0" max="360" step="0.5" value="45" />
+              <div class="anchor-chips inc-smart-chips" aria-label="太阳同步地方时 LTAN/LTDN 一键对准">
+                <button
+                  type="button"
+                  class="chip-btn chip-accent"
+                  data-lt-node="ltdn"
+                  data-lt-hour="10.5"
+                  title="按当前仿真历元太阳赤经自动反解 Ω，锁定 10:30 AM 降交点地方时（经典上午光学遥感星）"
+                >
+                  上午星 10:30
+                </button>
+                <button
+                  type="button"
+                  class="chip-btn"
+                  data-lt-node="ltan"
+                  data-lt-hour="13.5"
+                  title="按当前日期自动锁定 13:30 PM 升交点地方时（下午气象/水色遥感星）"
+                >
+                  下午星 13:30
+                </button>
+                <button
+                  type="button"
+                  class="chip-btn"
+                  data-lt-node="ltan"
+                  data-lt-hour="6"
+                  title="锁定 06:00/18:00 晨昏分界线轨道面（SAR雷达星全圈骑晨昏线永昼零地影）"
+                >
+                  晨昏轨 06:00
+                </button>
+              </div>
             </div>
 
             <div class="field">
@@ -861,8 +916,21 @@
             <label for="walkerSelect">多层轨道面星座构型 (T / P / F)</label>
             <select id="walkerSelect" class="select-full"></select>
           </div>
+          <div id="walkerCoverageBox" class="walker-cov-box hidden">
+            <div class="walker-cov-head">
+              <span id="walkerCovSummary">全球 1重通信 —% · 4重导航 —%</span>
+              <small>纬度 -90°…+90°</small>
+            </div>
+            <canvas
+              id="walkerLatCanvas"
+              width="300"
+              height="92"
+              role="img"
+              aria-label="Walker星座全球纬度覆盖率与平均可见重数曲线"
+            ></canvas>
+          </div>
           <p class="preset-desc">
-            星座叠加模式下，3D 地球与 2D 雷达将实时渲染全部轨道面卫星，并统计地面站瞬时可见重数。
+            星座叠加模式下，实时渲染全部轨道面并由后台 Worker 解算全球纬度 1重通信 / 4重导航定位覆盖率。
           </p>
         </section>
       </div>
@@ -968,6 +1036,11 @@
         <section class="panel-section">
           <div class="section-header">
             <h2>高层大气阻力与轨道寿命</h2>
+            <div class="segmented" role="group" aria-label="空间天气热层大气密度档位">
+              <button type="button" class="seg-btn" data-wx-mode="quiet" title="太阳极小宁静期 (F10.7=70, Ap=4)">宁静</button>
+              <button type="button" class="seg-btn active" data-wx-mode="nominal" title="标准平均太阳活动 (F10.7=140, Ap=15)">标准</button>
+              <button type="button" class="seg-btn" data-wx-mode="storm" title="太阳峰年大地磁暴 (F10.7=230, Ap=90 · 高层大气剧烈膨胀)">磁暴</button>
+            </div>
           </div>
           <dl class="kv-list" id="dragSummaryList"></dl>
         </section>
@@ -1056,11 +1129,31 @@
                 <button type="button" id="toggleTrailBtn" class="chip-btn active" title="开启/关闭航天器发光运动尾迹带">运动尾迹</button>
                 <button type="button" id="toggleUmbraBtn" class="chip-btn active" title="开启/关闭地球反日向三维圆锥本影区">地球本影锥</button>
                 <button type="button" id="toggleStationConeBtn" class="chip-btn active" title="开启/关闭地面测控站最低通信仰角三维视场锥">测站视场锥</button>
+                <button type="button" id="toggleLvlhBtn" class="chip-btn" title="围绕主航天器绘制首颗副星在 LVLH 径向-迹向-法向相对坐标系的 Hill 伴飞环">相对伴飞环</button>
                 <button type="button" id="toggleGizmosBtn" class="chip-btn" title="显示春分点 ♈ 与轨道六根数 Ω/i/ω/ν 三维几何弧">六根数几何</button>
               </div>
             </div>
           </div>
         </div>
+
+        <!-- Mobile & Tablet Frosted Bottom-Sheet Switcher (Pinned right under 3D Earth on <= 1180px) -->
+        <nav id="mobileSheetTabs" class="mobile-sheet-tabs panel" aria-label="触控端功能抽屉切换">
+          <span class="msheet-grabber" aria-hidden="true"></span>
+          <div class="msheet-btn-row">
+            <button type="button" class="msheet-btn active" data-msheet="console">
+              <svg class="ico"><use href="#i-sliders"></use></svg>
+              <span>参数控制</span>
+            </button>
+            <button type="button" class="msheet-btn" data-msheet="map">
+              <svg class="ico"><use href="#i-orbit"></use></svg>
+              <span>二维态势</span>
+            </button>
+            <button type="button" class="msheet-btn" data-msheet="telemetry">
+              <svg class="ico"><use href="#i-dish"></use></svg>
+              <span>遥测与过境</span>
+            </button>
+          </div>
+        </nav>
 
         <!-- Secondary 2D WGS-84 Ground Track (PiP Tactical Minimap in HUD Mode) -->
         <div id="vizCard2d" class="panel panel-reticle viz-card viz-card-2d card-unit" data-card-id="map2d">
@@ -1394,7 +1487,7 @@
 
   <footer class="footer">
     <span>WGS-84 CONSTANTS: μ = 398600.4418 km³/s² · R<sub>eq</sub> = 6378.137 km · f = 1/298.257223563 · J₂ = 1.08262668×10⁻³</span>
-    <span>EARTH ORBIT LAB v8.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
+    <span>EARTH ORBIT LAB v9.0 · CLOUDFLARE GLOBAL EDGE &amp; KV</span>
   </footer>
 
   <!-- Ctrl+K Mission Command Palette Modal -->

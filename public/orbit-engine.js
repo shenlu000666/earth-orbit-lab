@@ -894,11 +894,15 @@ export function estimateAtmosphericDrag({
   eccentricity,
   periodSec,
   meanMotionRadPerSec,
-  ballisticCoeffKgM2 = 110
+  ballisticCoeffKgM2 = 110,
+  spaceWeather = "nominal"
 }) {
+  const wxMode = spaceWeather === "quiet" || spaceWeather === "storm" ? spaceWeather : "nominal";
   if (perigeeAltKm > 1100) {
     return {
       negligible: true,
+      spaceWeather: wxMode,
+      weatherMultiplier: 1.0,
       densityPerigeeKgM3: 0,
       decayMetersPerDay: 0,
       stationkeepingMpsPerYear: 0,
@@ -912,7 +916,14 @@ export function estimateAtmosphericDrag({
     else break;
   }
   const [h0, rho0, scaleH] = base;
-  const rhoPerigee = rho0 * Math.exp(-(perigeeAltKm - h0) / scaleH);
+  const uAlt = clamp((perigeeAltKm - 120) / 580, 0, 1);
+  const weatherMultiplier =
+    wxMode === "quiet"
+      ? 0.82 * Math.pow(0.16 / 0.82, Math.pow(uAlt, 0.82))
+      : wxMode === "storm"
+      ? 1.45 * Math.pow(13.5 / 1.45, Math.pow(uAlt, 0.75))
+      : 1.0;
+  const rhoPerigee = rho0 * Math.exp(-(perigeeAltKm - h0) / scaleH) * weatherMultiplier;
 
   // King-Hele eccentricity attenuation factor around perigee
   const z = (semiMajorAxisKm * eccentricity) / scaleH;
@@ -935,6 +946,8 @@ export function estimateAtmosphericDrag({
 
   return {
     negligible: decayMetersPerDay < 0.05,
+    spaceWeather: wxMode,
+    weatherMultiplier,
     densityPerigeeKgM3: rhoPerigee,
     decayMetersPerDay,
     stationkeepingMpsPerYear,
@@ -1215,7 +1228,8 @@ export function calculateOrbit(rawInput = {}) {
     eccentricity: e,
     periodSec,
     meanMotionRadPerSec,
-    ballisticCoeffKgM2
+    ballisticCoeffKgM2,
+    spaceWeather: rawInput.spaceWeather
   });
 
   const regime = classifyOrbit({
@@ -1844,4 +1858,296 @@ export function evaluateManeuverTrajectoryAt(orbitResult, elapsedSec = 0) {
     speedKmS: Math.hypot(pv.vEci[0], pv.vEci[1], pv.vEci[2]),
     nuDeg: ((nuTarget * RAD2DEG) % 360 + 360) % 360
   };
+}
+
+/**
+ * V9.0: Solve RAAN (Ω) from target Local Time of Ascending Node (LTAN) or Descending Node (LTDN) at epoch `utcMs`.
+ * - Morning optical imaging satellites typically specify LTDN = 10.5 (10:30 AM)
+ * - Afternoon optical/meteorological satellites specify LTAN = 13.5 (13:30 PM)
+ * - Dawn-Dusk radar (SAR) satellites specify LTAN = 6.0 (06:00 AM / 18:00 PM terminator-riding)
+ */
+export function solveRaanFromLocalTime({ utcMs = Date.now(), localHour = 10.5, nodeType = "ltdn" } = {}) {
+  const sun = computeSunPositionECI(utcMs);
+  const sunRaDeg = normalizeDeg(Math.atan2(sun.rSunEciKm[1], sun.rSunEciKm[0]) * RAD2DEG);
+  const h = ((Number(localHour) % 24) + 24) % 24;
+  const ltanHours = nodeType === "ltan" ? h : (h + 12) % 24;
+  const ltdnHours = (ltanHours + 12) % 24;
+  const raanDeg = normalizeDeg(sunRaDeg + (ltanHours - 12) * 15);
+  return {
+    raanDeg,
+    sunRaDeg,
+    ltanHours,
+    ltdnHours
+  };
+}
+
+/**
+ * V9.0: Exact J2-coupled Repeat Ground-Track (RGT) Orbit Solver.
+ * Solves (M_dot + omega_dot) / (omega_E - Omega_dot) = revsN / daysD via coupled Newton-secant iteration.
+ * When `sunSync = true`, inclination i(a) is simultaneously locked to exact J2 Sun-Synchronous precession.
+ */
+export function solveRepeatGroundTrackOrbit({
+  revsN = 15,
+  daysD = 1,
+  eccentricity = 0,
+  sunSync = true,
+  inclinationDeg = 98.0
+} = {}) {
+  const N = Math.max(1, Math.round(Number(revsN) || 15));
+  const D = Math.max(1, Math.round(Number(daysD) || 1));
+  const e = clamp(Number(eccentricity) || 0, 0, 0.75);
+  const ratio = N / D;
+  if (ratio < 0.5 || ratio > 16.6) {
+    return { feasible: false, reason: "回归圈天比超出地球物理轨道范围 (0.5 ~ 16.6 圈/天)" };
+  }
+
+  const evalResidual = aKm => {
+    const pKm = aKm * (1 - e * e);
+    const n = Math.sqrt(EARTH.MU / (aKm * aKm * aKm));
+    let incRad = clamp(Number(inclinationDeg) || 98.0, 0, 180) * DEG2RAD;
+    if (sunSync) {
+      const sso = solveSunSyncInclination({ semiMajorAxisKm: aKm, eccentricity: e });
+      if (sso.feasible) incRad = sso.inclinationDeg * DEG2RAD;
+    }
+    const cosI = Math.cos(incRad);
+    const cos2I = cosI * cosI;
+    const kJ2 = 1.5 * EARTH.J2 * Math.pow(EARTH.R_EQ / pKm, 2);
+    const raanDot = -kJ2 * n * cosI;
+    const argpDot = 0.5 * kJ2 * n * (5 * cos2I - 1);
+    const mDot = n * (1 + 0.5 * kJ2 * Math.sqrt(1 - e * e) * (3 * cos2I - 1));
+    return {
+      f: (mDot + argpDot) - ratio * (EARTH.OMEGA_E - raanDot),
+      incDeg: incRad * RAD2DEG,
+      raanDot
+    };
+  };
+
+  let a0 = Math.cbrt(EARTH.MU / Math.pow(ratio * EARTH.OMEGA_E, 2));
+  let a1 = a0 * 1.002;
+  let r0 = evalResidual(a0);
+  let r1 = evalResidual(a1);
+
+  for (let iter = 0; iter < 18; iter++) {
+    const df = r1.f - r0.f;
+    if (Math.abs(df) < 1e-18) break;
+    const aNext = clamp(a1 - r1.f * ((a1 - a0) / df), EARTH.R_EQ + 80, 120000);
+    a0 = a1;
+    r0 = r1;
+    a1 = aNext;
+    r1 = evalResidual(a1);
+    if (Math.abs(a1 - a0) < 1e-7) break;
+  }
+
+  const perigeeAltKm = a1 * (1 - e) - EARTH.R_EQ;
+  const apogeeAltKm = a1 * (1 + e) - EARTH.R_EQ;
+  if (perigeeAltKm < 110) {
+    return { feasible: false, reason: "对应回归比轨道近地点低于稠密大气层 (< 110 km)" };
+  }
+  const ssoCheck = sunSync ? solveSunSyncInclination({ semiMajorAxisKm: a1, eccentricity: e }) : { feasible: false };
+
+  return {
+    feasible: true,
+    revsN: N,
+    daysD: D,
+    ratioRevsPerDay: ratio,
+    semiMajorAxisKm: a1,
+    altitudeKm: a1 - EARTH.R_EQ,
+    meanSphereAltKm: a1 - 6371.0088,
+    perigeeAltKm,
+    apogeeAltKm,
+    inclinationDeg: r1.incDeg,
+    isSunSync: Boolean(sunSync && ssoCheck.feasible)
+  };
+}
+
+/**
+ * V9.0: High-Speed Zero-GC Walker-Delta Global Latitude Fold-Coverage Analyzer (-90° .. +90°).
+ * Computes mean visible satellite multiplicity, 1-fold comms coverage %, and 4-fold GNSS navigation coverage %.
+ */
+export function evaluateWalkerLatitudeCoverage(
+  orbitResult,
+  { totalSats = 24, planes = 3, phasing = 1 } = {},
+  { minElevationDeg = 10, latStepDeg = 5 } = {}
+) {
+  const T = Math.max(1, Math.round(totalSats));
+  const P = Math.max(1, Math.min(T, Math.round(planes)));
+  const satsPerPlane = Math.max(1, Math.floor(T / P));
+  const F = Math.round(phasing);
+  const actualT = P * satsPerPlane;
+
+  const {
+    semiMajorAxisKm: aKm,
+    eccentricity: e,
+    inclinationDeg,
+    raanDeg,
+    argPerigeeDeg,
+    meanAnomalyDeg
+  } = orbitResult.elements;
+  const incRad = inclinationDeg * DEG2RAD;
+  const argpRad = argPerigeeDeg * DEG2RAD;
+  const sinElMin = Math.sin(clamp(minElevationDeg, 0, 85) * DEG2RAD);
+
+  // Exploit intra-plane symmetry: sampling 8 phases across 1/satsPerPlane of an orbit spans the full pattern
+  const nPhases = 8;
+  const nLons = 12;
+  const satPos = new Float64Array(nPhases * actualT * 3);
+
+  for (let ph = 0; ph < nPhases; ph++) {
+    const phaseShiftDeg = (ph / nPhases) * (360 / satsPerPlane);
+    let idx = ph * actualT * 3;
+    for (let p = 0; p < P; p++) {
+      const planeRaanRad = normalizeDeg(raanDeg + (p * 360) / P) * DEG2RAD;
+      for (let s = 0; s < satsPerPlane; s++) {
+        const Mdeg = normalizeDeg(meanAnomalyDeg + phaseShiftDeg + (s * 360) / satsPerPlane + (p * F * 360) / actualT);
+        const E = solveKepler(Mdeg * DEG2RAD, e);
+        const nuRad = trueFromEccentric(E, e);
+        const { rEci } = keplerianToECI({
+          aKm,
+          e,
+          incRad,
+          raanRad: planeRaanRad,
+          argPerigeeRad: argpRad,
+          nuRad
+        });
+        satPos[idx] = rEci[0];
+        satPos[idx + 1] = rEci[1];
+        satPos[idx + 2] = rEci[2];
+        idx += 3;
+      }
+    }
+  }
+
+  const bands = [];
+  let weightSum = 0;
+  let global1Acc = 0;
+  let global4Acc = 0;
+  let globalMeanAcc = 0;
+  const samplesPerLat = nPhases * nLons;
+
+  for (let lat = -90; lat <= 90; lat += latStepDeg) {
+    const phi = lat * DEG2RAD;
+    const cosPhi = Math.cos(phi);
+    const sinPhi = Math.sin(phi);
+    const rEarth = EARTH.R_EQ * (1 - EARTH.FLATTENING * sinPhi * sinPhi);
+
+    let sumVis = 0;
+    let cnt1 = 0;
+    let cnt4 = 0;
+
+    for (let li = 0; li < nLons; li++) {
+      const lam = (li / nLons) * 2 * Math.PI;
+      const ux = cosPhi * Math.cos(lam);
+      const uy = cosPhi * Math.sin(lam);
+      const uz = sinPhi;
+      const gx = rEarth * ux;
+      const gy = rEarth * uy;
+      const gz = rEarth * uz;
+
+      for (let ph = 0; ph < nPhases; ph++) {
+        let vis = 0;
+        const base = ph * actualT * 3;
+        for (let k = 0; k < actualT; k++) {
+          const off = base + k * 3;
+          const dx = satPos[off] - gx;
+          const dy = satPos[off + 1] - gy;
+          const dz = satPos[off + 2] - gz;
+          const upDot = dx * ux + dy * uy + dz * uz;
+          if (upDot > 0) {
+            const dLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (upDot >= sinElMin * dLen) vis++;
+          }
+        }
+        sumVis += vis;
+        if (vis >= 1) cnt1++;
+        if (vis >= 4) cnt4++;
+      }
+    }
+
+    const meanVisible = sumVis / samplesPerLat;
+    const cov1Pct = (cnt1 / samplesPerLat) * 100;
+    const cov4Pct = (cnt4 / samplesPerLat) * 100;
+    bands.push({ latDeg: lat, meanVisible, cov1Pct, cov4Pct });
+
+    const areaW = Math.max(0.04, cosPhi);
+    weightSum += areaW;
+    global1Acc += cov1Pct * areaW;
+    global4Acc += cov4Pct * areaW;
+    globalMeanAcc += meanVisible * areaW;
+  }
+
+  return {
+    totalSats: actualT,
+    planes: P,
+    global1FoldPct: global1Acc / weightSum,
+    global4FoldPct: global4Acc / weightSum,
+    globalMeanVisible: globalMeanAcc / weightSum,
+    bands
+  };
+}
+
+/**
+ * V9.0: Compute Hill / Clohessy-Wiltshire LVLH Relative Motion Trajectory (R-I-C [km])
+ * of a secondary spacecraft relative to the primary spacecraft over 1 orbital period.
+ */
+export function computeRelativeTrajectoryLVLH(
+  primaryOrbitResult,
+  evalSecondaryEciAt,
+  { steps = 96, spanOrbits = 1.0 } = {}
+) {
+  const el = primaryOrbitResult.elements;
+  const kin = primaryOrbitResult.kinematics;
+  const pert = primaryOrbitResult.perturbations;
+  const incRad = el.inclinationDeg * DEG2RAD;
+  const raan0 = el.raanDeg * DEG2RAD;
+  const argp0 = el.argPerigeeDeg * DEG2RAD;
+  const M0 = el.meanAnomalyDeg * DEG2RAD;
+  const raanDot = (pert.nodalPrecessionDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const argpDot = (pert.apsidalRotationDegPerDay * DEG2RAD) / EARTH.SOLAR_DAY;
+  const totalSec = spanOrbits * kin.periodSec;
+
+  const ricPoints = [];
+  for (let i = 0; i <= steps; i++) {
+    const dt = (i / steps) * totalSec;
+    const M = M0 + kin.meanMotionRadPerSec * dt;
+    const E = solveKepler(M, el.eccentricity);
+    const nuRad = trueFromEccentric(E, el.eccentricity);
+    const pri = keplerianToECI({
+      aKm: el.semiMajorAxisKm,
+      e: el.eccentricity,
+      incRad,
+      raanRad: raan0 + raanDot * dt,
+      argPerigeeRad: argp0 + argpDot * dt,
+      nuRad
+    });
+    const r2 = evalSecondaryEciAt(dt);
+    if (!r2) continue;
+
+    const r1 = pri.rEci;
+    const v1 = pri.vEci;
+    const rNorm = Math.hypot(r1[0], r1[1], r1[2]) || 1;
+    const erX = r1[0] / rNorm, erY = r1[1] / rNorm, erZ = r1[2] / rNorm;
+
+    const hx = r1[1] * v1[2] - r1[2] * v1[1];
+    const hy = r1[2] * v1[0] - r1[0] * v1[2];
+    const hz = r1[0] * v1[1] - r1[1] * v1[0];
+    const hNorm = Math.hypot(hx, hy, hz) || 1;
+    const ecX = hx / hNorm, ecY = hy / hNorm, ecZ = hz / hNorm;
+
+    // In-track = e_C x e_R
+    const eiX = ecY * erZ - ecZ * erY;
+    const eiY = ecZ * erX - ecX * erZ;
+    const eiZ = ecX * erY - ecY * erX;
+
+    const dx = r2[0] - r1[0];
+    const dy = r2[1] - r1[1];
+    const dz = r2[2] - r1[2];
+
+    ricPoints.push([
+      dx * erX + dy * erY + dz * erZ, // Radial (R) [km]
+      dx * eiX + dy * eiY + dz * eiZ, // In-track (I) [km]
+      dx * ecX + dy * ecY + dz * ecZ  // Cross-track (C) [km]
+    ]);
+  }
+
+  return ricPoints;
 }
