@@ -3599,8 +3599,8 @@ function setupControls() {
     if (!samples.length) return;
     const rect = pCanvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
-    const padL = 48;
-    const padR = 48;
+    const padL = 52;
+    const padR = 64;
     const plotW = Math.max(60, rect.width - padL - padR);
     const frac = Math.max(0, Math.min(1, (mx - padL) / plotW));
     const idx = Math.round(frac * (samples.length - 1));

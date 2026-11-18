@@ -78,8 +78,8 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     octx.fillStyle = pal.chartBg;
     octx.fillRect(0, 0, W, H);
 
-    const padL = 50;
-    const padR = 52;
+    const padL = 52;
+    const padR = 64;
     const padT = 18;
     const padB = 26;
     const plotW = Math.max(60, W - padL - padR);
@@ -251,8 +251,8 @@ export function createProfileChartRenderer(prepareHiDPICanvas) {
     const base = ensureStaticProfileLayer(W, H, dpr, theme, samples, periodSec, mode);
     ctx.drawImage(base, 0, 0, W, H);
 
-    const padL = 50;
-    const padR = 52;
+    const padL = 52;
+    const padR = 64;
     const padT = 18;
     const padB = 26;
     const plotW = Math.max(60, W - padL - padR);

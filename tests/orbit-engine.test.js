@@ -1300,7 +1300,7 @@ test("V9.0: LTAN/LTDN terminator solver, J2 repeat ground-track solver, space-we
   const manifest = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8"));
   assert.ok(manifest.name.includes("v10.0"));
   const swSrc = readFileSync("public/sw.js", "utf8");
-  assert.ok(swSrc.includes("earth-orbit-lab-v10.0.0") && swSrc.includes("/dist/orbit-worker.js"));
+  assert.ok(swSrc.includes("earth-orbit-lab-v10.0.1") && swSrc.includes("/dist/orbit-worker.js"));
   const html = readFileSync("public/index.html", "utf8");
   assert.ok(html.includes('id="mobileSheetTabs"'));
   assert.ok(html.includes('id="rgtSolverDetails"'));

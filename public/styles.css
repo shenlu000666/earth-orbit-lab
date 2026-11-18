@@ -3388,3 +3388,36 @@ body.pure-horizon-temp .canvas-legend-3d {
   font-size: 0.68rem;
 }
 
+/* Unified Dark Aerospace Scrollbars for Analysis Drawer, Pass Table & Command Lists */
+.analysis-drawer-body,
+.pass-table-wrap,
+.cmd-list,
+.search-results {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.28) transparent;
+}
+
+.analysis-drawer-body::-webkit-scrollbar,
+.pass-table-wrap::-webkit-scrollbar,
+.cmd-list::-webkit-scrollbar,
+.search-results::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.analysis-drawer-body::-webkit-scrollbar-track,
+.pass-table-wrap::-webkit-scrollbar-track,
+.cmd-list::-webkit-scrollbar-track,
+.search-results::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.analysis-drawer-body::-webkit-scrollbar-thumb,
+.pass-table-wrap::-webkit-scrollbar-thumb,
+.cmd-list::-webkit-scrollbar-thumb,
+.search-results::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.28);
+  border-radius: 999px;
+}
+
+
