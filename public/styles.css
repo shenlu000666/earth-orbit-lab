@@ -557,6 +557,9 @@ body[data-fx="minimal"] *::after {
   font-weight: 650;
   color: var(--text-heading);
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .version-tag {
@@ -3309,5 +3312,33 @@ body.pure-horizon-temp .canvas-legend-3d {
 
   .pass-sky-split {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .version-tag,
+  #openCmdPaletteBtn,
+  #syncNowBtn,
+  #exportMenuLabel {
+    display: none;
+  }
+
+  .brand {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .brand-copy,
+  .brand-title-row {
+    min-width: 0;
+  }
+
+  .brand h1 {
+    font-size: 0.8rem;
+  }
+
+  #utcClockBadge {
+    font-size: 0.66rem;
+    padding: 3px 6px;
   }
 }
